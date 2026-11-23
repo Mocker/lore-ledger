@@ -1,0 +1,10 @@
+Read 2026-11-23. Primary vendor pages verified via browser_open/index:
+- PlotWrite features https://www.plotwrite.ink/features and FAQ https://www.plotwrite.ink/faq - canon check, story brain, pricing $14/$24, import .txt/.md/.docx paste, export, BYO AI connector/API/LM Studio, limitations (no collab, Auto-write needs API)
+- GrimoireDesk homepage https://www.grimoiredesk.com - deterministic check, @ + [⚡] markers, NOT untagged prose, pricing Wayfarer $89/yr no check, Chronicler $189, Lorekeeper $289, Sovereign $489; pricing page https://www.grimoiredesk.com/pricing/
+- NovelCrafter codex/pricing via search index of novelcrafter.com/features/codex and /pricing? - $4/$8/$14/$20, BYOK from Hobbyist, Codex export zip, import docx/html/md, no Codex import
+- Sudowrite via sudowrite.com blog/pricing summaries and help docs secondary reviews citing docs - $10/$22/$44 annual, $19/$29/$59 monthly, Story Bible generation-time, Feedback Pro+, Story Bible not in docx/zip export, only Outline/Characters/Worldbuilding CSV
+- SmartEdit survey https://smart-edit.com/Home/10-Questions-Answered-By-Writers.html - 740 writers, 2017, Word 58%, Google Docs 11%, Scrivener dominant non-MS but exact % in chart image not text-extractable
+- Bernoff https://bernoff.com/blog/most-authors-still-use-microsoft-word-but-other-writing-tools-have-their-fans - 61% Word primary, survey 242 nonfiction authors 2019-2022, 172 published
+- Written Word Media 2024 (1500+) and 2025 (1346) - no drafting-tool breakdown found in published results searched
+- Royal Road forum estimates are user posts, not official; Scribble Hub publishes no traffic figures per PlotWrite/Kanonara guides; Wattpad 90M+ Sept 2023 via Wikipedia/press; WebNovel 400k authors Oct 2023 Nasdaq press release, 449k Nov 2024, ~530k/820k works on Yuewen site (current, undated in snippet)
+- Web novel market estimates conflict wildly: PW Consulting $1.9B platform / $6.5B web novel 2025, Dataintelo $8.95B 2025 - label as commercial estimates, not comparable definitions
