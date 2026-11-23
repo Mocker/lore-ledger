@@ -11,7 +11,7 @@ An author drafting a long serial can't hold hundreds of chapters of canon in the
 1. **Backfills once**: ingests all previously published chapters and extracts a structured fact ledger (characters, timelines, places, object states, world rules) — with a cost estimate shown and approved *before* anything runs.
 2. **Checks each new chapter as it's drafted**: the author pastes or uploads the chapter they're about to post; LoreLedger extracts its facts and checks them against the ledger, flagging contradictions with chapter citations and both conflicting quotes side by side.
 3. **Respects intent**: the author can mark a flag as intentional (unreliable narrator, shapeshifter, planned retcon) — it becomes a saved exception and is never flagged again — or dismiss it as a false positive.
-4. **Exports a self-maintaining story bible**: the full ledger as searchable markdown for Obsidian / Scrivener / Notion.
+4. **Maintains a linked story bible wiki as the source of truth**: every entity, fact, quote, and superseded state lives in plain, Obsidian-compatible Markdown (`[[Wikilinks]]`, YAML frontmatter, backlinks) with a rebuildable SQLite FTS5 companion index for instant search. Runs locally via CLI or a writer-friendly web app — zero platform lock-in.
 
 Per-chapter cost target: **under $0.01**. A full novel backfill is on the order of $0.06 at Muse Ember list prices ($0.10 / 1M input tokens, $0.50 / 1M output).
 

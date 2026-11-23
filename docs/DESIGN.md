@@ -1,31 +1,31 @@
 # LoreLedger — design notes
-Started 2026-11-23 (build window day 1). Status: UX under discussion with Ryan; nothing built yet.
+Started 2026-11-23 (build window day 1). Status: **Design locked** — ready for mock-first build (see `docs/BUILD_PLAN.md`).
 
 ## Build / budget strategy — LOCKED 2026-11-23 (Ryan approved)
 Mock-first development so Ember credit stays untouched until it has to be spent:
 1. Build everything against a FakeEmber client returning hand-written JSON fixtures (sample chapters with planted contradictions). Zero Ember spend; covers the credit-claim wait.
 2. Once credits land: ONE tiny calibration run, capped ~$0.25 — validates real model ID, structured-output schema, actual prompts.
-3. Build phase: mock for iteration, occasional small Ember checks, hard stop in code at $9 (Billing alert does NOT stop usage; over $10 = disqualification).
+3. Build phase: mock for iteration, occasional small Ember checks, concurrency-safe hard stop in code at $9 (Billing alert does NOT stop usage; over $10 = disqualification).
 4. Final: reserve ~$2–3 for the official submission run + demo retakes; usage screenshot shows a clean total well under $10.
 Guardrails: shipped runtime is Ember-ONLY (no other provider in the repo, no fallback); never present another model's output as Ember's in demo/submission artifacts. Coding assistance (Muse etc.) is tooling, not project runtime.
 Cost math (Ember $0.10/M in, $0.50/M out): one chapter ~5K in / 500 out ≈ $0.0008; a full novel pass ~400K in / 40K out ≈ $0.06; ~20 full runs ≈ $1.20. Real burn risks are loops and agentic coding sessions, not extraction runs.
 
-## The user (draft, 2026-11-23)
-Serial fiction / litRPG / web-novel author, several books in, hundreds of chapters, publishing episodically. Maintains canon today in a manual story bible (Scrivener / Notion / Obsidian) that drifts out of date. Readers catch contradictions after publication that the author and beta readers missed.
+## The user
+Serial fiction / litRPG / web-novel author, several books in, hundreds of chapters, publishing episodically. Maintains canon today in a manual story bible (Scrivener / Notion / Obsidian) that drifts out of date. Readers catch contradictions after publication that the author and beta readers missed. Most writers are non-technical, so the tool must be dead simple to run locally (CLI + local web app) with zero platform lock-in.
 
-## User journey (draft v0, for Ryan's review)
+## User journey
 1. **Drop in the manuscript.** Author adds a folder of chapter files (.md/.txt for v1) or one manuscript file split on chapter headings. Optional: their existing story bible / notes, which LoreLedger treats as ground truth.
 2. **Cost estimate before anything runs.** LoreLedger counts chapters/tokens and shows a projected price ("214 chapters, est. $0.47"). Author approves the run. This estimate screen IS the budget story, user-facing.
 3. **Run with visible progress.** Chapters extract in parallel; per-chapter progress ("Ch. 12 — 34 facts") and a live cost ticker. Extraction per chapter is cached by file hash, so re-runs only pay for changed chapters.
 4. **The Continuity Report (the product — a document, not a dashboard).**
-   - **Contradictions**, sorted by confidence: each is a plain-language issue with the two conflicting quotes side by side, chapter citations for both, and why they conflict. No auto-rewrites.
-   - Per finding, author picks: **Confirm problem** / **Mark intentional** (unreliable narrator, shapeshifter, planned retcon — saved as an exception, stops re-flagging) / **Dismiss** (false positive).
+   - **Contradictions**, sorted by confidence: each is a plain-language issue with the two conflicting quotes side by side (deterministically verified against the chapter prose), chapter citations for both, and why they conflict. No auto-rewrites.
+   - Per finding, author picks: **Confirm problem** / **Mark intentional** (unreliable narrator, shapeshifter, planned retcon — saved in `Exceptions.md`, stops re-flagging) / **Dismiss** (false positive).
    - **Ambiguous** section: facts stated vaguely or only once — flagged as unverifiable, kept separate from contradictions.
-   - **Updated story bible export**: the full extracted fact ledger as searchable markdown the author can drop into Obsidian/Scrivener — the lasting artifact, canon that maintains itself.
+   - **Live Obsidian-style Story Bible Wiki (the source of truth):** instead of a locked database with a secondary export, LoreLedger maintains an interlinked Markdown wiki folder (`Characters/`, `Places/`, `Items/`, `World_Rules/`, `Chapters/`, `Index.md`) with YAML frontmatter, `[[Wikilinks]]`, backlinks, active canon, and superseded state history. A local SQLite companion index (`.lore-ledger/index.db`) powers fast FTS5 search and alias resolution and can be rebuilt from the wiki at any time.
 5. **Pre-publish re-check.** Author edits, re-runs; only changed chapters re-extract, so the pre-flight check for a new installment costs cents and shows blockers vs warnings.
 
 ## Scope cuts (v1)
-No manuscript editing in-app, no auto-rewriting, no accounts/cloud — local tool, one series at a time, .md/.txt only. Report + ledger export are the outputs; prompts/tokens are invisible to the author except the final cost receipt (which doubles as the judges' trace appendix).
+No manuscript editing in-app, no auto-rewriting, no accounts/cloud lock-in — runs locally via CLI or local web app (TypeScript + Hono), one series at a time, .md/.txt only. Continuity Report + Obsidian-style Story Bible Wiki are the outputs; prompts/tokens are invisible to the author except the final cost receipt (which doubles as the judges' trace appendix).
 
 ## Primary user moment — DECIDED 2026-11-23: C, chapter-by-chapter while drafting
 LoreLedger is a drafting companion, not a batch pre-publish tool. Consequences for design:
