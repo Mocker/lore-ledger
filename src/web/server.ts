@@ -250,6 +250,27 @@ export function createWebApp(service: LoreLedgerService): Hono {
     return c.json(report);
   });
 
+  app.get("/api/wiki/page", (c) => {
+    const relPath = c.req.query("path") ?? "";
+    if (!relPath) return c.json({ error: "Missing path parameter." }, 400);
+    const page = service.readWikiPage(relPath);
+    if (!page) return c.json({ error: "Wiki page not found." }, 404);
+    return c.json(page);
+  });
+
+  app.put("/api/wiki/page", async (c) => {
+    const body = (await c.req.json()) as { path?: string; content?: string };
+    if (!body.path || typeof body.content !== "string") {
+      return c.json({ error: "path and content are required." }, 400);
+    }
+    try {
+      const result = service.writeWikiPage(body.path, body.content);
+      return c.json({ saved: true, ...result });
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
   app.get("/api/wiki/export.zip", (c) => {
     const zipBuf = service.exportWikiZip();
     return new Response(new Uint8Array(zipBuf), {

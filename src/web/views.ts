@@ -649,7 +649,7 @@ export function renderAppHtml(options: {
       showEntity(cachedEntities[0].entity);
     }
 
-    window.showEntity = (entityName) => {
+    window.showEntity = (entityName, flashMessage) => {
       const ent = cachedEntities.find((e) => e.entity.toLowerCase() === entityName.toLowerCase());
       if (!ent) return;
       const active = ent.facts.filter((f) => f.status === 'active' || f.status === 'exception');
@@ -657,12 +657,17 @@ export function renderAppHtml(options: {
       const backlinks = (ent.backlinks || []).map((b) => \`<button class="wikilink" onclick="showEntity('\${esc(b)}')">[[\${esc(b)}]]</button>\`).join(', ');
 
       $('entity-detail').innerHTML = \`
-        <h3 style="margin-bottom:4px;">\${esc(ent.entity)}</h3>
-        <p class="muted" style="margin-top:0;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+          <h3 style="margin:0;">\${esc(ent.entity)}</h3>
+          <button class="btn secondary small" onclick="openMarkdownEditor('\${esc(ent.relativePath)}', '\${esc(ent.entity)}')">Edit Markdown</button>
+        </div>
+        <p class="muted" style="margin-top:4px;">
           Type: <strong>\${esc(ent.entityType)}</strong> ·
           Aliases: \${ent.aliases.length ? esc(ent.aliases.join(', ')) : 'None'} ·
           File: <code>\${esc(ent.relativePath)}</code>
         </p>
+        \${flashMessage ? '<div class="ok-bar" style="margin-bottom:12px;">' + flashMessage + '</div>' : ''}
+        <div id="md-editor-box" class="hidden" style="margin-bottom:16px;"></div>
         <h4>Active Canon</h4>
         <table>
           <thead><tr><th>Attribute</th><th>Value</th><th>Source</th><th>Verified Quote</th></tr></thead>
@@ -681,6 +686,45 @@ export function renderAppHtml(options: {
         \` : ''}
         \${backlinks ? '<p class="muted"><strong>Referenced In:</strong> ' + backlinks + '</p>' : ''}
       \`;
+    };
+
+    window.openMarkdownEditor = async (relPath, entityName) => {
+      const res = await fetch('/api/wiki/page?path=' + encodeURIComponent(relPath));
+      const data = await res.json();
+      if (!res.ok) return alert(data.error || 'Could not load Markdown file.');
+      const box = $('md-editor-box');
+      box.classList.remove('hidden');
+      box.innerHTML = \`
+        <label for="md-editor-area">Editing <code>\${esc(relPath)}</code> (Obsidian source of truth)</label>
+        <textarea id="md-editor-area" style="font-family:var(--font-mono); font-size:0.84rem; min-height:280px;"></textarea>
+        <div id="md-editor-error" class="estimate-bar hidden"></div>
+        <div class="actions">
+          <button class="btn small" id="btn-save-md">Save &amp; Re-Index Wiki</button>
+          <button class="btn small secondary" id="btn-cancel-md">Cancel</button>
+        </div>
+      \`;
+      $('md-editor-area').value = data.content;
+      $('btn-cancel-md').onclick = () => box.classList.add('hidden');
+      $('btn-save-md').onclick = async () => {
+        const saveRes = await fetch('/api/wiki/page', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path: relPath, content: $('md-editor-area').value }),
+        });
+        const saveJson = await saveRes.json();
+        if (!saveRes.ok) {
+          const errBox = $('md-editor-error');
+          errBox.classList.remove('hidden');
+          errBox.textContent = saveJson.error || 'Save failed.';
+          return;
+        }
+        const entRes = await fetch('/api/wiki/entities');
+        cachedEntities = await entRes.json();
+        const badge = saveJson.verification.valid
+          ? 'PASS (0 broken links)'
+          : 'WARN (' + saveJson.verification.brokenLinks.length + ' broken links)';
+        showEntity(entityName, '<strong>Saved &amp; re-indexed!</strong> Wiki verification: ' + badge);
+      };
     };
 
     $('wiki-search').addEventListener('input', async (e) => {

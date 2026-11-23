@@ -274,6 +274,35 @@ describe("Existing Story Bible import, ZIP export, and web demo loader", () => {
       assert.equal(demoRes.status, 200);
       const demoJson = (await demoRes.json()) as { draftChapter?: { chapterNumber: number } };
       assert.equal(demoJson.draftChapter?.chapterNumber, 4);
+
+      // Verify in-browser Markdown editing (GET + PUT /api/wiki/page) + YAML protection + FTS5 re-index
+      const pageRes = await app.request("/api/wiki/page?path=Characters/Kaelen%20Vance.md");
+      assert.equal(pageRes.status, 200);
+      const pageJson = (await pageRes.json()) as { relativePath: string; content: string };
+      assert.ok(pageJson.content.includes("Kaelen Vance"));
+
+      // Reject broken YAML frontmatter before touching disk
+      const badPut = await app.request("/api/wiki/page", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: "Characters/Kaelen Vance.md", content: "No frontmatter here" }),
+      });
+      assert.equal(badPut.status, 400);
+
+      // Valid edit persists to disk and updates SQLite FTS5 immediately
+      const editedContent = pageJson.content.replace("Saltmere", "Obsidian Harbor");
+      const goodPut = await app.request("/api/wiki/page", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: "Characters/Kaelen Vance.md", content: editedContent }),
+      });
+      assert.equal(goodPut.status, 200);
+      const goodJson = (await goodPut.json()) as { saved: boolean; verification: { valid: boolean } };
+      assert.equal(goodJson.saved, true);
+      assert.equal(goodJson.verification.valid, true);
+
+      const editedHits = service.searchWiki("Obsidian Harbor");
+      assert.ok(editedHits.some((h) => h.entity === "Kaelen Vance"));
     } finally {
       service.close();
       fs.rmSync(tmp, { recursive: true, force: true });

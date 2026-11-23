@@ -21,7 +21,11 @@ import {
   type BibleSourceFile,
 } from "../ingest/bible.js";
 import { verifyExtractedFacts } from "../verify/quotes.js";
-import { verifyWikiDirectory, type WikiVerificationReport } from "../verify/wiki.js";
+import {
+  parseFrontmatter,
+  verifyWikiDirectory,
+  type WikiVerificationReport,
+} from "../verify/wiki.js";
 import { WikiStore } from "../wiki/store.js";
 import { buildZipBufferFromDirectory } from "../wiki/zip.js";
 import { checkFactsAgainstCanon } from "./checker.js";
@@ -499,6 +503,40 @@ export class LoreLedgerService {
     return {
       relativePath: path.relative(this.wikiStore.wikiRoot, resolved).replace(/\\/g, "/"),
       content: fs.readFileSync(resolved, "utf8"),
+    };
+  }
+
+  /**
+   * Saves manual Markdown edits directly to the Obsidian-style Story Bible Wiki
+   * (validating YAML frontmatter first) and immediately rebuilds the SQLite FTS5 index.
+   */
+  writeWikiPage(
+    relativePath: string,
+    content: string,
+  ): { relativePath: string; verification: WikiVerificationReport } {
+    if (!relativePath.endsWith(".md")) {
+      throw new Error("Only Markdown (.md) wiki files can be edited.");
+    }
+    const resolved = path.resolve(this.wikiStore.wikiRoot, relativePath);
+    const rootWithSep = this.wikiStore.wikiRoot.endsWith(path.sep)
+      ? this.wikiStore.wikiRoot
+      : `${this.wikiStore.wikiRoot}${path.sep}`;
+    if (!resolved.startsWith(rootWithSep)) {
+      throw new Error("Invalid wiki path.");
+    }
+
+    const parsed = parseFrontmatter(content);
+    if (parsed.error) {
+      throw new Error(`Frontmatter validation failed: ${parsed.error}`);
+    }
+
+    fs.mkdirSync(path.dirname(resolved), { recursive: true });
+    fs.writeFileSync(resolved, content, "utf8");
+    const verification = this.rebuildIndex();
+
+    return {
+      relativePath: path.relative(this.wikiStore.wikiRoot, resolved).replace(/\\/g, "/"),
+      verification,
     };
   }
 
