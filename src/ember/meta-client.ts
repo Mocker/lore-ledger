@@ -1,0 +1,177 @@
+import {
+  calculateEmberCostUsd,
+  estimateTokens,
+  type UsageBudgetLedger,
+} from "../budget/ledger.js";
+import type { ChapterInput, ExtractedFact } from "../types.js";
+import {
+  ADJUDICATION_SYSTEM_PROMPT,
+  EMBER_BASE_URL,
+  EMBER_MODEL_ID,
+  EXTRACTION_SYSTEM_PROMPT,
+  type AdjudicationRequest,
+  type AdjudicationResult,
+  type EmberClient,
+  type ExtractionResult,
+} from "./client.js";
+
+interface OpenAIChatResponse {
+  choices?: Array<{
+    message?: {
+      content?: string;
+    };
+  }>;
+  usage?: {
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    prompt_tokens_details?: {
+      cached_tokens?: number;
+    };
+  };
+}
+
+export class MetaEmberClient implements EmberClient {
+  readonly mode = "ember" as const;
+  readonly model = EMBER_MODEL_ID;
+  private readonly apiKey: string;
+  private readonly baseUrl: string;
+  private readonly budget: UsageBudgetLedger;
+
+  constructor(budget: UsageBudgetLedger, apiKey?: string, baseUrl = EMBER_BASE_URL) {
+    const key = apiKey ?? process.env.MODEL_API_KEY;
+    if (!key) {
+      throw new Error(
+        "MODEL_API_KEY is required for MetaEmberClient. Use --mock for local fixture development.",
+      );
+    }
+    this.apiKey = key;
+    this.baseUrl = baseUrl.replace(/\/$/, "");
+    this.budget = budget;
+  }
+
+  private async callChatJson<T>(
+    operation: "extract_chapter" | "adjudicate_collision",
+    systemPrompt: string,
+    userPrompt: string,
+    maxOutputTokens: number,
+    chapter?: number,
+  ): Promise<{
+    data: T;
+    inputTokens: number;
+    outputTokens: number;
+    cachedInputTokens: number;
+    costUsd: number;
+  }> {
+    const estInput = estimateTokens(systemPrompt) + estimateTokens(userPrompt);
+    const worstCaseCost = calculateEmberCostUsd(estInput, maxOutputTokens);
+
+    // Atomic reservation BEFORE network dispatch so parallel workers cannot race past $9.00
+    const reservation = this.budget.reserve(worstCaseCost, "ember");
+
+    try {
+      const response = await fetch(`${this.baseUrl}/chat/completions`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${this.apiKey}`,
+        },
+        body: JSON.stringify({
+          model: this.model,
+          temperature: 0,
+          max_tokens: maxOutputTokens,
+          response_format: { type: "json_object" },
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: userPrompt },
+          ],
+        }),
+      });
+
+      if (!response.ok) {
+        const errBody = await response.text();
+        throw new Error(`Meta Ember API error (${response.status}): ${errBody.slice(0, 400)}`);
+      }
+
+      const payload = (await response.json()) as OpenAIChatResponse;
+      const content = payload.choices?.[0]?.message?.content ?? "{}";
+      const inputTokens = payload.usage?.prompt_tokens ?? estInput;
+      const outputTokens = payload.usage?.completion_tokens ?? estimateTokens(content);
+      const cachedInputTokens = payload.usage?.prompt_tokens_details?.cached_tokens ?? 0;
+      const costUsd = calculateEmberCostUsd(inputTokens, outputTokens);
+
+      this.budget.record(
+        {
+          timestamp: new Date().toISOString(),
+          mode: "ember",
+          model: this.model,
+          operation,
+          chapter,
+          promptSummary: `${operation}${chapter ? ` ch.${chapter}` : ""} (${inputTokens} in / ${outputTokens} out)`,
+          inputTokens,
+          outputTokens,
+          cachedInputTokens,
+          costUsd,
+        },
+        reservation,
+      );
+
+      const cleaned = content
+        .trim()
+        .replace(/^```json\s*/i, "")
+        .replace(/```$/i, "")
+        .trim();
+      const data = JSON.parse(cleaned) as T;
+
+      return { data, inputTokens, outputTokens, cachedInputTokens, costUsd };
+    } catch (err) {
+      this.budget.release(reservation);
+      throw err;
+    }
+  }
+
+  async extractChapterFacts(chapter: ChapterInput): Promise<ExtractionResult> {
+    const userPrompt = `Chapter Number: ${chapter.chapterNumber}\nChapter Title: ${chapter.title}\n\n---\n${chapter.content}\n---`;
+    const result = await this.callChatJson<{ facts?: ExtractedFact[] }>(
+      "extract_chapter",
+      EXTRACTION_SYSTEM_PROMPT,
+      userPrompt,
+      2048,
+      chapter.chapterNumber,
+    );
+
+    const facts = (result.data.facts ?? []).map((f) => ({
+      ...f,
+      chapter: chapter.chapterNumber,
+      aliases: Array.isArray(f.aliases) ? f.aliases : [],
+      relatedEntities: Array.isArray(f.relatedEntities) ? f.relatedEntities : [],
+      confidence: typeof f.confidence === "number" ? f.confidence : 0.85,
+    }));
+
+    return {
+      facts,
+      inputTokens: result.inputTokens,
+      outputTokens: result.outputTokens,
+      cachedInputTokens: result.cachedInputTokens,
+      costUsd: result.costUsd,
+    };
+  }
+
+  async adjudicateCollision(request: AdjudicationRequest): Promise<AdjudicationResult> {
+    const userPrompt = JSON.stringify(request, null, 2);
+    const result = await this.callChatJson<{
+      verdict?: "contradiction" | "progression" | "ambiguous";
+      confidence?: number;
+      explanation?: string;
+    }>("adjudicate_collision", ADJUDICATION_SYSTEM_PROMPT, userPrompt, 300, request.newChapter);
+
+    return {
+      verdict: result.data.verdict ?? "ambiguous",
+      confidence: typeof result.data.confidence === "number" ? result.data.confidence : 0.75,
+      explanation: result.data.explanation ?? "Adjudicated by Muse Ember.",
+      inputTokens: result.inputTokens,
+      outputTokens: result.outputTokens,
+      cachedInputTokens: result.cachedInputTokens,
+      costUsd: result.costUsd,
+    };
+  }
+}

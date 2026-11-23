@@ -1,0 +1,28 @@
+{
+  "name": "lore-ledger",
+  "version": "0.1.0",
+  "description": "Fiction continuity checker and Obsidian-style story bible wiki powered by Muse Ember",
+  "type": "module",
+  "bin": {
+    "lore-ledger": "./dist/src/cli/index.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc && node dist/src/cli/index.js",
+    "serve": "tsc && node dist/src/cli/index.js serve",
+    "test": "tsc && node --test dist/tests/*.test.js",
+    "typecheck": "tsc --noEmit"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "dependencies": {
+    "@hono/node-server": "^1.13.7",
+    "hono": "^4.6.14",
+    "yaml": "^2.7.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "typescript": "^5.7.2"
+  }
+}
