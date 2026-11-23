@@ -24,12 +24,16 @@ export function renderContinuityReportMarkdown(report: ContinuityReport): string
   } else {
     for (const c of report.contradictions) {
       const pct = Math.round(c.confidence * 100);
+      const earlierLabel =
+        c.existingFact.chapter === 0
+          ? "Story Bible — Ground Truth"
+          : `Chapter ${c.existingFact.chapter}`;
       lines.push(
         `### [${c.severity.toUpperCase()} · ${pct}%] [[${c.entity}]] — \`${c.attribute}\``,
         "",
         `> ${c.reason}`,
         "",
-        `| Earlier Canon (Chapter ${c.existingFact.chapter}) | New Draft (Chapter ${c.newFact.chapter}) |`,
+        `| Earlier Canon (${earlierLabel}) | New Draft (Chapter ${c.newFact.chapter}) |`,
         "|---|---|",
         `| **Value:** ${c.existingFact.value} | **Value:** ${c.newFact.value} |`,
         `| "${c.existingFact.quote}" | "${c.newFact.quote}" |`,

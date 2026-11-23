@@ -53,6 +53,7 @@ export function renderAppHtml(options: {
       display: flex;
       align-items: baseline;
       gap: 12px;
+      flex-wrap: wrap;
     }
     .brand h1 {
       margin: 0;
@@ -71,6 +72,7 @@ export function renderAppHtml(options: {
     .pill.live { background: var(--ok-soft); color: var(--ok); border-color: #b7dcc9; }
     nav {
       display: flex;
+      flex-wrap: wrap;
       gap: 8px;
     }
     nav button {
@@ -118,7 +120,7 @@ export function renderAppHtml(options: {
     }
     textarea {
       font-family: var(--font-serif);
-      min-height: 210px;
+      min-height: 200px;
       resize: vertical;
     }
     .row {
@@ -143,6 +145,8 @@ export function renderAppHtml(options: {
       cursor: pointer;
       font-size: 0.92rem;
       font-weight: 600;
+      text-decoration: none;
+      display: inline-block;
     }
     .btn.secondary {
       background: var(--bg);
@@ -160,6 +164,15 @@ export function renderAppHtml(options: {
       border-radius: 6px;
       background: var(--warn-soft);
       border: 1px solid #ebd7b0;
+      font-size: 0.9rem;
+    }
+    .ok-bar {
+      margin-top: 14px;
+      padding: 12px 14px;
+      border-radius: 6px;
+      background: var(--ok-soft);
+      border: 1px solid #b7dcc9;
+      color: var(--ok);
       font-size: 0.9rem;
     }
     .finding {
@@ -239,15 +252,6 @@ export function renderAppHtml(options: {
     }
     th { color: var(--muted); font-weight: 600; }
     .hidden { display: none; }
-    pre.md {
-      white-space: pre-wrap;
-      font-family: var(--font-mono);
-      font-size: 0.83rem;
-      background: var(--bg);
-      padding: 14px;
-      border-radius: 6px;
-      border: 1px solid var(--border);
-    }
     @media (max-width: 720px) {
       .quotes, .wiki-grid, .row { grid-template-columns: 1fr; }
       .entity-list { border-right: none; border-bottom: 1px solid var(--border); padding-bottom: 14px; }
@@ -263,6 +267,7 @@ export function renderAppHtml(options: {
     </div>
     <nav>
       <button class="active" data-tab="check">Check Chapter</button>
+      <button data-tab="import">Backfill &amp; Story Bible</button>
       <button data-tab="wiki">Story Bible Wiki</button>
       <button data-tab="usage">Cost Receipt</button>
     </nav>
@@ -272,8 +277,11 @@ export function renderAppHtml(options: {
     <!-- TAB 1: CHECK CHAPTER + CONTINUITY REPORT -->
     <section id="tab-check">
       <div class="document-sheet">
-        <h2>Check a Draft Chapter</h2>
-        <p class="muted">Paste your chapter or upload a <code>.md</code> / <code>.txt</code> file. LoreLedger checks it against your Obsidian-style Story Bible Wiki and cites both conflicting quotes side by side.</p>
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+          <h2 style="margin:0;">Check a Draft Chapter</h2>
+          <button class="btn secondary small" id="btn-load-demo">Load Sample Series (The Ashbound Spire)</button>
+        </div>
+        <p class="muted">Paste your chapter or select a <code>.md</code> / <code>.txt</code> file. LoreLedger checks it against your Story Bible Wiki and cites both conflicting quotes side by side.</p>
 
         <div class="row">
           <div>
@@ -300,10 +308,47 @@ export function renderAppHtml(options: {
       <div id="report-container"></div>
     </section>
 
-    <!-- TAB 2: LINKED STORY BIBLE WIKI -->
+    <!-- TAB 2: BACKFILL CHAPTERS + IMPORT EXISTING STORY BIBLE -->
+    <section id="tab-import" class="hidden">
+      <div class="document-sheet">
+        <h2>1. Import Existing Story Bible / Worldbuilding Notes (Optional)</h2>
+        <p class="muted">Already have character sheets, Obsidian notes, or Notion/Scrivener exports? Import them as <strong>Ground Truth Canon</strong>. Structured markdown notes parse locally for <strong>$0.00</strong>; freeform prose notes show a cost estimate first.</p>
+
+        <label for="bible-files">Select existing Story Bible files (.md / .txt)</label>
+        <input id="bible-files" type="file" accept=".md,.txt" multiple style="margin-bottom: 12px;" />
+
+        <label for="bible-text">Or paste Story Bible notes directly</label>
+        <textarea id="bible-text" style="min-height: 130px;" placeholder="# Character: Kaelen Vance&#10;- **Aliases:** Kael, the Ashwarden&#10;- **Eye Color:** storm-gray"></textarea>
+
+        <div class="actions">
+          <button class="btn secondary" id="btn-bible-estimate">Preview Import &amp; Cost</button>
+          <button class="btn" id="btn-bible-import">Import as Ground Truth Canon</button>
+        </div>
+        <div id="bible-status" class="hidden"></div>
+      </div>
+
+      <div class="document-sheet">
+        <h2>2. One-Time Backfill of Published Chapters</h2>
+        <p class="muted">Select multiple chapter files (<code>.md</code> / <code>.txt</code>) or a single combined manuscript file split by <code>Chapter N</code> headings. Unchanged chapters are cached by SHA-256 hash and never billed twice.</p>
+
+        <label for="backfill-files">Select prior chapter files</label>
+        <input id="backfill-files" type="file" accept=".md,.txt" multiple />
+
+        <div class="actions">
+          <button class="btn secondary" id="btn-backfill-estimate">Estimate Backfill Cost</button>
+          <button class="btn" id="btn-backfill-run">Approve &amp; Run Backfill</button>
+        </div>
+        <div id="backfill-status" class="hidden"></div>
+      </div>
+    </section>
+
+    <!-- TAB 3: LINKED STORY BIBLE WIKI -->
     <section id="tab-wiki" class="hidden">
       <div class="document-sheet">
-        <h2>Story Bible Wiki (Source of Truth)</h2>
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+          <h2 style="margin:0;">Story Bible Wiki (Source of Truth)</h2>
+          <a class="btn secondary small" href="/api/wiki/export.zip" download="lore-ledger-story-bible.zip">Download Obsidian Wiki (.zip)</a>
+        </div>
         <p class="muted">Obsidian-compatible Markdown folder: <code>${options.wikiRoot}</code> · Powered by rebuildable SQLite FTS5 search.</p>
         <div class="actions" style="margin-bottom: 16px;">
           <input id="wiki-search" type="text" placeholder="Search characters, items, quotes, world rules (FTS5)..." style="flex: 1;" />
@@ -317,10 +362,10 @@ export function renderAppHtml(options: {
       </div>
     </section>
 
-    <!-- TAB 3: USAGE & COST RECEIPT -->
+    <!-- TAB 4: USAGE & COST RECEIPT -->
     <section id="tab-usage" class="hidden">
       <div class="document-sheet">
-        <h2>Usage & Budget Receipt</h2>
+        <h2>Usage &amp; Budget Receipt</h2>
         <p class="muted">Every Muse Ember call is logged locally with an atomic hard stop at <strong>$${options.hardStopUsd.toFixed(2)}</strong>. Doubles as submission token-trace evidence.</p>
         <div id="usage-summary"></div>
       </div>
@@ -330,13 +375,26 @@ export function renderAppHtml(options: {
   <script>
     const $ = (id) => document.getElementById(id);
 
+    function esc(s) {
+      return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    function fmtChapter(ch) {
+      return ch === 0 ? 'Story Bible' : 'Ch. ' + ch;
+    }
+
+    async function readSelectedFiles(inputEl) {
+      const files = Array.from(inputEl.files || []);
+      return Promise.all(files.map(async (f) => ({ filename: f.name, content: await f.text() })));
+    }
+
     // Tab switching
     document.querySelectorAll('nav button').forEach((btn) => {
       btn.addEventListener('click', () => {
         document.querySelectorAll('nav button').forEach((b) => b.classList.remove('active'));
         btn.classList.add('active');
         const target = btn.dataset.tab;
-        ['check', 'wiki', 'usage'].forEach((t) => {
+        ['check', 'import', 'wiki', 'usage'].forEach((t) => {
           $('tab-' + t).classList.toggle('hidden', t !== target);
         });
         if (target === 'wiki') loadWikiEntities();
@@ -344,7 +402,33 @@ export function renderAppHtml(options: {
       });
     });
 
-    // File upload into textarea
+    // One-click demo loader
+    $('btn-load-demo').addEventListener('click', async () => {
+      $('btn-load-demo').disabled = true;
+      $('btn-load-demo').textContent = 'Loading sample series...';
+      try {
+        const res = await fetch('/api/demo/load', { method: 'POST' });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Failed to load demo');
+        if (data.draftChapter) {
+          $('ch-num').value = data.draftChapter.chapterNumber;
+          $('ch-title').value = data.draftChapter.title;
+          $('ch-text').value = data.draftChapter.content;
+        }
+        const box = $('estimate-box');
+        box.classList.remove('hidden');
+        box.className = 'ok-bar';
+        box.innerHTML = '<strong>Sample series loaded!</strong> Imported Story Bible notes + backfilled Chapters 1–3 into your Obsidian wiki. Chapter 4 draft (with planted contradictions) is ready below — click <strong>Check Chapter Against Canon</strong>.';
+        refreshBudgetPill();
+      } catch (err) {
+        alert(err.message);
+      } finally {
+        $('btn-load-demo').disabled = false;
+        $('btn-load-demo').textContent = 'Load Sample Series (The Ashbound Spire)';
+      }
+    });
+
+    // File upload into Check Chapter textarea
     $('ch-file').addEventListener('change', async (e) => {
       const file = e.target.files?.[0];
       if (!file) return;
@@ -367,6 +451,7 @@ export function renderAppHtml(options: {
       const data = await res.json();
       const box = $('estimate-box');
       box.classList.remove('hidden');
+      box.className = 'estimate-bar';
       box.innerHTML = data.chaptersToProcess === 0
         ? '<strong>Cached chapter:</strong> Unchanged since last check — estimated cost <strong>$0.000000</strong>.'
         : '<strong>Cost Estimate:</strong> ~' + data.estimatedInputTokens.toLocaleString() + ' input tokens, ~' + data.estimatedOutputTokens.toLocaleString() + ' output tokens → projected <strong>$' + data.estimatedCostUsd.toFixed(6) + '</strong> (current real spend: $' + data.currentSpendUsd.toFixed(6) + ' / $' + data.hardStopUsd.toFixed(2) + ').';
@@ -400,9 +485,83 @@ export function renderAppHtml(options: {
       }
     });
 
-    function esc(s) {
-      return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    // Story Bible Import handlers
+    async function collectBiblePayload() {
+      const files = await readSelectedFiles($('bible-files'));
+      const pasted = $('bible-text').value.trim();
+      if (pasted) files.push({ filename: 'pasted-story-bible.md', content: pasted });
+      return files;
     }
+
+    $('btn-bible-estimate').addEventListener('click', async () => {
+      const files = await collectBiblePayload();
+      if (files.length === 0) return alert('Select files or paste Story Bible notes first.');
+      const res = await fetch('/api/bible/estimate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ files }),
+      });
+      const data = await res.json();
+      const box = $('bible-status');
+      box.classList.remove('hidden');
+      box.className = 'estimate-bar';
+      box.innerHTML = '<strong>Import Preview:</strong> ' + data.structuredFactsCount + ' structured canon fact(s) parsed locally for <strong>$0.00</strong> · ' + data.unstructuredFilesCount + ' freeform prose file(s) needing Ember (est. <strong>$' + data.costEstimate.estimatedCostUsd.toFixed(6) + '</strong>).';
+    });
+
+    $('btn-bible-import').addEventListener('click', async () => {
+      const files = await collectBiblePayload();
+      if (files.length === 0) return alert('Select files or paste Story Bible notes first.');
+      const res = await fetch('/api/bible/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ files }),
+      });
+      const data = await res.json();
+      const box = $('bible-status');
+      box.classList.remove('hidden');
+      box.className = 'ok-bar';
+      box.innerHTML = '<strong>Story Bible Imported!</strong> Added ' + (data.structuredFactsAdded + data.proseFactsAdded) + ' ground-truth canon facts from ' + data.filesProcessed + ' file(s) (Cost: $' + data.totalCostUsd.toFixed(6) + ' · Wiki check: ' + (data.wikiVerification.valid ? 'PASS' : 'CHECK') + ').';
+      refreshBudgetPill();
+    });
+
+    // Backfill handlers
+    $('btn-backfill-estimate').addEventListener('click', async () => {
+      const files = await readSelectedFiles($('backfill-files'));
+      if (files.length === 0) return alert('Select one or more chapter files first.');
+      const res = await fetch('/api/backfill/estimate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ files }),
+      });
+      const data = await res.json();
+      const box = $('backfill-status');
+      box.classList.remove('hidden');
+      box.className = 'estimate-bar';
+      box.innerHTML = '<strong>Backfill Estimate:</strong> ' + data.estimate.chaptersToProcess + ' chapter(s) to extract (' + data.estimate.chaptersCached + ' already cached) · ~' + data.estimate.estimatedInputTokens.toLocaleString() + ' input tokens → projected <strong>$' + data.estimate.estimatedCostUsd.toFixed(6) + '</strong>.';
+    });
+
+    $('btn-backfill-run').addEventListener('click', async () => {
+      const files = await readSelectedFiles($('backfill-files'));
+      if (files.length === 0) return alert('Select one or more chapter files first.');
+      $('btn-backfill-run').disabled = true;
+      $('btn-backfill-run').textContent = 'Running Backfill...';
+      try {
+        const res = await fetch('/api/backfill/run', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ files }),
+        });
+        const data = await res.json();
+        const box = $('backfill-status');
+        box.classList.remove('hidden');
+        box.className = 'ok-bar';
+        box.innerHTML = '<strong>Backfill Complete!</strong> Processed ' + data.processedChapters + ' chapter(s) (' + data.cachedChapters + ' cached), added ' + data.totalFactsAdded + ' canon facts, Wiki verification: <strong>' + (data.wikiVerification.valid ? 'PASS (0 broken links)' : 'CHECK') + '</strong>.';
+        refreshBudgetPill();
+      } finally {
+        $('btn-backfill-run').disabled = false;
+        $('btn-backfill-run').textContent = 'Approve & Run Backfill';
+      }
+    });
 
     function renderReport(report) {
       const container = $('report-container');
@@ -417,11 +576,11 @@ export function renderAppHtml(options: {
             <p style="margin:8px 0;">\${esc(c.reason)}</p>
             <div class="quotes">
               <div class="quote-box">
-                <div class="cap">Earlier Canon — Chapter \${c.existingFact.chapter} (\${esc(c.existingFact.value)})</div>
+                <div class="cap">Earlier Canon — \${fmtChapter(c.existingFact.chapter)} (\${esc(c.existingFact.value)})</div>
                 “\${esc(c.existingFact.quote)}”
               </div>
               <div class="quote-box">
-                <div class="cap">New Draft — Chapter \${c.newFact.chapter} (\${esc(c.newFact.value)})</div>
+                <div class="cap">New Draft — \${fmtChapter(c.newFact.chapter)} (\${esc(c.newFact.value)})</div>
                 “\${esc(c.newFact.quote)}”
               </div>
             </div>
@@ -440,7 +599,7 @@ export function renderAppHtml(options: {
 
       const newHtml = report.newFacts.length === 0
         ? '<p class="muted">No new canon facts added.</p>'
-        : '<ul>' + report.newFacts.map((f) => \`<li><strong>\${esc(f.entity)}</strong> · <code>\${esc(f.attribute)}</code> = \${esc(f.value)} (Ch. \${f.chapter})</li>\`).join('') + '</ul>';
+        : '<ul>' + report.newFacts.map((f) => \`<li><strong>\${esc(f.entity)}</strong> · <code>\${esc(f.attribute)}</code> = \${esc(f.value)} (\${fmtChapter(f.chapter)})</li>\`).join('') + '</ul>';
 
       container.innerHTML = \`
         <div class="document-sheet">
@@ -455,7 +614,7 @@ export function renderAppHtml(options: {
           \${findingsHtml}
           <h3>Ambiguous / Unverifiable (\${report.ambiguous.length})</h3>
           \${ambHtml}
-          <h3>New & Progressed Canon Facts (\${report.newFacts.length})</h3>
+          <h3>New &amp; Progressed Canon Facts (\${report.newFacts.length})</h3>
           \${newHtml}
         </div>
       \`;
@@ -481,7 +640,7 @@ export function renderAppHtml(options: {
       cachedEntities = await res.json();
       const list = $('entity-list');
       if (cachedEntities.length === 0) {
-        list.innerHTML = '<p class="muted">No entities yet. Run a backfill or check a chapter.</p>';
+        list.innerHTML = '<p class="muted">No entities yet. Import a Story Bible, run a backfill, or click Load Sample Series.</p>';
         return;
       }
       list.innerHTML = cachedEntities.map((e) =>
@@ -506,17 +665,17 @@ export function renderAppHtml(options: {
         </p>
         <h4>Active Canon</h4>
         <table>
-          <thead><tr><th>Attribute</th><th>Value</th><th>Ch.</th><th>Verified Quote</th></tr></thead>
+          <thead><tr><th>Attribute</th><th>Value</th><th>Source</th><th>Verified Quote</th></tr></thead>
           <tbody>
-            \${active.map((f) => \`<tr><td><code>\${esc(f.attribute)}</code></td><td>\${esc(f.value)}</td><td>\${f.chapter}</td><td>“\${esc(f.quote)}”</td></tr>\`).join('')}
+            \${active.map((f) => \`<tr><td><code>\${esc(f.attribute)}</code></td><td>\${esc(f.value)}</td><td>\${fmtChapter(f.chapter)}</td><td>“\${esc(f.quote)}”</td></tr>\`).join('')}
           </tbody>
         </table>
         \${superseded.length ? \`
           <h4>Superseded History</h4>
           <table>
-            <thead><tr><th>Attribute</th><th>Previous Value</th><th>Ch.</th><th>Superseded In</th></tr></thead>
+            <thead><tr><th>Attribute</th><th>Previous Value</th><th>Established</th><th>Superseded In</th></tr></thead>
             <tbody>
-              \${superseded.map((f) => \`<tr><td><code>\${esc(f.attribute)}</code></td><td>\${esc(f.value)}</td><td>\${f.chapter}</td><td>Ch. \${f.supersededByChapter || '—'}</td></tr>\`).join('')}
+              \${superseded.map((f) => \`<tr><td><code>\${esc(f.attribute)}</code></td><td>\${esc(f.value)}</td><td>\${fmtChapter(f.chapter)}</td><td>\${f.supersededByChapter ? fmtChapter(f.supersededByChapter) : '—'}</td></tr>\`).join('')}
             </tbody>
           </table>
         \` : ''}
@@ -533,8 +692,8 @@ export function renderAppHtml(options: {
       box.classList.remove('hidden');
       box.innerHTML = hits.length === 0
         ? '<p class="muted">No matching facts found.</p>'
-        : '<table><thead><tr><th>Entity</th><th>Fact</th><th>Ch.</th><th>Quote</th></tr></thead><tbody>' +
-          hits.map((h) => \`<tr><td><button class="wikilink" onclick="showEntity('\${esc(h.entity)}')">\${esc(h.entity)}</button></td><td><code>\${esc(h.attribute)}</code> = \${esc(h.value)}</td><td>\${h.chapter}</td><td>“\${esc(h.quote)}”</td></tr>\`).join('') +
+        : '<table><thead><tr><th>Entity</th><th>Fact</th><th>Source</th><th>Quote</th></tr></thead><tbody>' +
+          hits.map((h) => \`<tr><td><button class="wikilink" onclick="showEntity('\${esc(h.entity)}')">\${esc(h.entity)}</button></td><td><code>\${esc(h.attribute)}</code> = \${esc(h.value)}</td><td>\${fmtChapter(h.chapter)}</td><td>“\${esc(h.quote)}”</td></tr>\`).join('') +
           '</tbody></table>';
     });
 

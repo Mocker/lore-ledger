@@ -16,9 +16,14 @@ import type {
   UsageEntry,
   WikiEntityPage,
 } from "../types.js";
+import {
+  parseStructuredBibleFiles,
+  type BibleSourceFile,
+} from "../ingest/bible.js";
 import { verifyExtractedFacts } from "../verify/quotes.js";
 import { verifyWikiDirectory, type WikiVerificationReport } from "../verify/wiki.js";
 import { WikiStore } from "../wiki/store.js";
+import { buildZipBufferFromDirectory } from "../wiki/zip.js";
 import { checkFactsAgainstCanon } from "./checker.js";
 
 export interface LoreLedgerOptions {
@@ -101,6 +106,103 @@ export class LoreLedgerService {
     const state = this.wikiStore.loadState();
     this.index.rebuildFromWiki(state);
     return verifyWikiDirectory(this.wikiStore.wikiRoot);
+  }
+
+  exportWikiZip(): Buffer {
+    return buildZipBufferFromDirectory(this.wikiStore.wikiRoot);
+  }
+
+  estimateBibleImport(files: BibleSourceFile[]): {
+    structuredFactsCount: number;
+    unstructuredFilesCount: number;
+    costEstimate: CostEstimate;
+  } {
+    const parsed = parseStructuredBibleFiles(files);
+    const costEstimate = this.budget.estimateChaptersCost(
+      parsed.unstructuredFiles.map((f) => ({ content: f.content })),
+      files.length - parsed.unstructuredFiles.length,
+    );
+    return {
+      structuredFactsCount: parsed.structuredFacts.length,
+      unstructuredFilesCount: parsed.unstructuredFiles.length,
+      costEstimate,
+    };
+  }
+
+  /**
+   * Imports existing Story Bible / worldbuilding notes as Chapter 0 ground-truth canon.
+   * Structured Markdown/YAML notes are parsed deterministically at $0.00 cost;
+   * unstructured prose notes are extracted via Ember with quote grounding.
+   */
+  async importBibleSources(files: BibleSourceFile[]): Promise<{
+    filesProcessed: number;
+    structuredFactsAdded: number;
+    proseFactsAdded: number;
+    ungroundedQuotesDropped: number;
+    wikiVerification: WikiVerificationReport;
+    totalCostUsd: number;
+  }> {
+    const parsed = parseStructuredBibleFiles(files);
+    const state = this.wikiStore.loadState();
+    let structuredFactsAdded = 0;
+    let proseFactsAdded = 0;
+    let ungroundedQuotesDropped = 0;
+    let totalCostUsd = 0;
+
+    // 1. Merge zero-cost structured bible facts as Chapter 0 ground truth
+    if (parsed.structuredFacts.length > 0) {
+      const syntheticBibleChapter: ChapterInput = {
+        chapterNumber: 0,
+        title: "Story Bible (Ground Truth)",
+        content: files.map((f) => f.content).join("\n\n"),
+        sha256: files[0]?.sha256 ?? "bible",
+      };
+      const out = await checkFactsAgainstCanon(
+        syntheticBibleChapter,
+        parsed.structuredFacts,
+        state,
+        this.ember,
+        { checkContinuity: false },
+      );
+      structuredFactsAdded = out.newFacts.length;
+    }
+
+    // 2. Extract any unstructured prose bible files via Ember
+    for (const file of parsed.unstructuredFiles) {
+      const pseudoChapter: ChapterInput = {
+        chapterNumber: 0,
+        title: `Story Bible: ${file.filename}`,
+        content: file.content,
+        sourcePath: file.filename,
+        sha256: file.sha256,
+      };
+      const extraction = await this.ember.extractChapterFacts(pseudoChapter);
+      totalCostUsd = Number((totalCostUsd + extraction.costUsd).toFixed(8));
+      const verified = verifyExtractedFacts(extraction.facts, file.content);
+      ungroundedQuotesDropped += verified.dropped.length;
+
+      const out = await checkFactsAgainstCanon(
+        pseudoChapter,
+        verified.grounded.map((f) => ({ ...f, chapter: 0 })),
+        state,
+        this.ember,
+        { checkContinuity: false },
+      );
+      proseFactsAdded += out.newFacts.length;
+    }
+
+    this.wikiStore.saveState(state);
+    this.index.rebuildFromWiki(state);
+    const wikiVerification = verifyWikiDirectory(this.wikiStore.wikiRoot);
+
+    return {
+      filesProcessed: files.length,
+      structuredFactsAdded,
+      proseFactsAdded,
+      ungroundedQuotesDropped,
+      wikiVerification,
+      totalCostUsd,
+    };
   }
 
   estimateBackfill(chapters: ChapterInput[]): CostEstimate {

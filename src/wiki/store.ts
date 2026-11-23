@@ -264,6 +264,9 @@ export class WikiStore {
       };
 
       const renderChapterLink = (chNum: number): string => {
+        if (chNum === 0) {
+          return "Story Bible (Ground Truth)";
+        }
         if (state.chapters.has(chNum)) {
           return `[[${chapterNoteStem(chNum)}|Ch. ${chNum}]]`;
         }

@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline/promises";
 import { LoreLedgerService } from "../engine/pipeline.js";
+import { loadBibleSourcesFromPath } from "../ingest/bible.js";
 import { loadChaptersFromPath, parseSingleChapter } from "../ingest/chapters.js";
 import { renderContinuityReportMarkdown } from "../report/markdown.js";
 import { startLocalServer } from "../web/server.js";
@@ -39,18 +40,20 @@ function printHelp(): void {
   console.log(`LoreLedger — Fiction Continuity Checker & Linked Story Bible Wiki
 
 Usage:
-  lore-ledger backfill <folder-or-file> [--yes] [--live] [--project <dir>] [--wiki <dir>]
-  lore-ledger check <chapter-file>      [--live] [--force] [--project <dir>] [--wiki <dir>]
-  lore-ledger search <query>            [--project <dir>] [--wiki <dir>]
-  lore-ledger verify                    [--project <dir>] [--wiki <dir>]
-  lore-ledger sync                      [--project <dir>] [--wiki <dir>]
-  lore-ledger usage                     [--project <dir>]
-  lore-ledger serve                     [--port 3131] [--live] [--project <dir>] [--wiki <dir>]
+  lore-ledger import-bible <file-or-dir> [--yes] [--live] [--project <dir>] [--wiki <dir>]
+  lore-ledger backfill <folder-or-file>  [--yes] [--live] [--project <dir>] [--wiki <dir>]
+  lore-ledger check <chapter-file>       [--live] [--force] [--project <dir>] [--wiki <dir>]
+  lore-ledger search <query>             [--project <dir>] [--wiki <dir>]
+  lore-ledger verify                     [--project <dir>] [--wiki <dir>]
+  lore-ledger sync                       [--project <dir>] [--wiki <dir>]
+  lore-ledger usage                      [--project <dir>]
+  lore-ledger serve                      [--port 3131] [--live] [--no-open] [--project <dir>] [--wiki <dir>]
 
 Flags:
   --live     Use real Muse Ember API (requires MODEL_API_KEY; default is --mock fixtures)
   --yes      Auto-approve the cost estimate screen for non-interactive runs
   --force    Re-check even if the chapter SHA-256 hash is already cached
+  --no-open  Do not automatically open the browser when starting the local web app
 `);
 }
 
@@ -69,6 +72,41 @@ async function main(): Promise<void> {
   const service = new LoreLedgerService({ projectRoot, wikiDir, mode });
 
   try {
+    if (command === "import-bible") {
+      const target = positional[0];
+      if (!target) {
+        console.error("Error: specify an existing story bible file or folder.");
+        process.exitCode = 1;
+        return;
+      }
+      const files = loadBibleSourcesFromPath(target);
+      const est = service.estimateBibleImport(files);
+
+      console.log(`\nStory Bible Import Estimate (${mode.toUpperCase()} mode):`);
+      console.log(`  Files scanned         : ${files.length}`);
+      console.log(`  Structured facts ($0) : ${est.structuredFactsCount}`);
+      console.log(`  Prose files (Ember)   : ${est.unstructuredFilesCount}`);
+      console.log(`  Projected cost        : $${est.costEstimate.estimatedCostUsd.toFixed(6)}\n`);
+
+      if (!flags.yes && est.unstructuredFilesCount > 0) {
+        const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+        const answer = await rl.question("Approve and import Story Bible? [y/N] ");
+        rl.close();
+        if (!/^y(es)?$/i.test(answer.trim())) {
+          console.log("Cancelled.");
+          return;
+        }
+      }
+
+      const result = await service.importBibleSources(files);
+      console.log(`Story Bible imported as Ground Truth Canon:`);
+      console.log(`  Structured facts added : ${result.structuredFactsAdded}`);
+      console.log(`  Prose facts added      : ${result.proseFactsAdded}`);
+      console.log(`  Wiki verification      : ${result.wikiVerification.valid ? "PASS (0 broken links)" : "FAIL"}`);
+      console.log(`  Run cost               : $${result.totalCostUsd.toFixed(6)}`);
+      return;
+    }
+
     if (command === "backfill") {
       const target = positional[0];
       if (!target) {
@@ -140,7 +178,8 @@ async function main(): Promise<void> {
         return;
       }
       for (const h of hits) {
-        console.log(`[Ch.${h.chapter}] ${h.entity} (${h.entityType}) · ${h.attribute} = ${h.value}`);
+        const src = h.chapter === 0 ? "Story Bible" : `Ch.${h.chapter}`;
+        console.log(`[${src}] ${h.entity} (${h.entityType}) · ${h.attribute} = ${h.value}`);
         console.log(`   "${h.quote}"  (${h.relativePath})`);
       }
       return;
@@ -173,8 +212,9 @@ async function main(): Promise<void> {
 
     if (command === "serve") {
       const port = typeof flags.port === "string" ? Number.parseInt(flags.port, 10) : 3131;
-      startLocalServer(service, Number.isNaN(port) ? 3131 : port);
-      // Keep process alive while server runs
+      startLocalServer(service, Number.isNaN(port) ? 3131 : port, {
+        openBrowser: !flags["no-open"],
+      });
       await new Promise(() => {});
     }
 

@@ -9,6 +9,7 @@ import {
   calculateEmberCostUsd,
 } from "../src/budget/ledger.js";
 import { LoreLedgerService } from "../src/engine/pipeline.js";
+import { loadBibleSourcesFromPath } from "../src/ingest/bible.js";
 import {
   loadChaptersFromPath,
   parseSingleChapter,
@@ -90,7 +91,9 @@ describe("LoreLedger end-to-end mock pipeline", () => {
 
     try {
       // 1. Load Ch. 1-3 for backfill
-      const allChapters = loadChaptersFromPath(FIXTURES_DIR);
+      const allChapters = loadChaptersFromPath(FIXTURES_DIR).filter(
+        (c) => !c.sourcePath?.endsWith("story_bible_notes.md"),
+      );
       const canonChapters = allChapters.filter((c) => c.chapterNumber <= 3);
       const draftCh4 = allChapters.find((c) => c.chapterNumber === 4)!;
       assert.equal(canonChapters.length, 3);
@@ -217,3 +220,64 @@ describe("LoreLedger end-to-end mock pipeline", () => {
     }
   });
 });
+
+describe("Existing Story Bible import, ZIP export, and web demo loader", () => {
+  it("imports structured Story Bible notes at $0 cost as ground truth, catches contradictions against them, and exports a valid ZIP", async () => {
+    const tmp = makeTempProject();
+    const service = new LoreLedgerService({ projectRoot: tmp, mode: "mock" });
+
+    try {
+      const bibleFiles = loadBibleSourcesFromPath(
+        path.join(FIXTURES_DIR, "story_bible_notes.md"),
+      );
+      const est = service.estimateBibleImport(bibleFiles);
+      assert.ok(est.structuredFactsCount >= 5);
+      assert.equal(est.unstructuredFilesCount, 0);
+      assert.equal(est.costEstimate.estimatedCostUsd, 0);
+
+      const imported = await service.importBibleSources(bibleFiles);
+      assert.ok(imported.structuredFactsAdded >= 5);
+      assert.equal(imported.totalCostUsd, 0);
+      assert.equal(imported.wikiVerification.valid, true);
+
+      // Search FTS5 for a fact that only exists in the imported Story Bible
+      const hits = service.searchWiki("Saltmere");
+      assert.equal(hits.length, 1);
+      assert.equal(hits[0].entity, "Kaelen Vance");
+      assert.equal(hits[0].chapter, 0);
+
+      // Check a draft chapter contradicting the Story Bible eye_color (no Ch. 1-3 needed!)
+      const draftCh4 = loadChaptersFromPath(
+        path.join(FIXTURES_DIR, "ch04_draft_with_contradictions.md"),
+      )[0];
+      const report = await service.checkChapter(draftCh4);
+      const eyeConflict = report.contradictions.find(
+        (c) => c.entity === "Kaelen Vance" && c.attribute === "eye_color",
+      );
+      assert.ok(eyeConflict, "Should flag contradiction against imported Story Bible ground truth");
+      assert.equal(eyeConflict.existingFact.chapter, 0);
+
+      // Verify Hono ZIP export & demo loader endpoints
+      const app = createWebApp(service);
+      const zipRes = await app.request("/api/wiki/export.zip");
+      assert.equal(zipRes.status, 200);
+      assert.equal(zipRes.headers.get("content-type"), "application/zip");
+      const zipBuf = Buffer.from(await zipRes.arrayBuffer());
+      // PKZIP local file header signature 0x50 0x4b 0x03 0x04
+      assert.equal(zipBuf[0], 0x50);
+      assert.equal(zipBuf[1], 0x4b);
+      assert.equal(zipBuf[2], 0x03);
+      assert.equal(zipBuf[3], 0x04);
+      assert.ok(zipBuf.toString("utf8").includes("Index.md"));
+
+      const demoRes = await app.request("/api/demo/load", { method: "POST" });
+      assert.equal(demoRes.status, 200);
+      const demoJson = (await demoRes.json()) as { draftChapter?: { chapterNumber: number } };
+      assert.equal(demoJson.draftChapter?.chapterNumber, 4);
+    } finally {
+      service.close();
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
