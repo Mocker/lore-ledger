@@ -262,7 +262,7 @@ export function renderAppHtml(options: {
   <header>
     <div class="brand">
       <h1>LoreLedger</h1>
-      <span class="pill ${options.mode === "ember" ? "live" : ""}">${modeLabel}</span>
+      <span class="pill ${options.mode === "ember" ? "live" : ""}" id="mode-pill">${modeLabel}</span>
       <span class="pill" id="budget-pill">Spend: $0.00 / $${options.hardStopUsd.toFixed(2)}</span>
     </div>
     <nav>
@@ -270,6 +270,7 @@ export function renderAppHtml(options: {
       <button data-tab="import">Backfill &amp; Story Bible</button>
       <button data-tab="wiki">Story Bible Wiki</button>
       <button data-tab="usage">Cost Receipt</button>
+      <button data-tab="settings">Settings</button>
     </nav>
   </header>
 
@@ -281,7 +282,8 @@ export function renderAppHtml(options: {
           <h2 style="margin:0;">Check a Draft Chapter</h2>
           <button class="btn secondary small" id="btn-load-demo">Load Sample Series (The Ashbound Spire)</button>
         </div>
-        <p class="muted">Paste your chapter or select a <code>.md</code> / <code>.txt</code> file. LoreLedger checks it against your Story Bible Wiki and cites both conflicting quotes side by side.</p>
+        <p class="muted" id="series-summary-line" style="margin-bottom:8px;">Series canon: loading...</p>
+        <p class="muted" style="margin-top:0;">Paste your chapter or select a <code>.md</code> / <code>.txt</code> file. LoreLedger checks it against your Story Bible Wiki and cites both conflicting quotes side by side.</p>
 
         <div class="row">
           <div>
@@ -365,9 +367,40 @@ export function renderAppHtml(options: {
     <!-- TAB 4: USAGE & COST RECEIPT -->
     <section id="tab-usage" class="hidden">
       <div class="document-sheet">
-        <h2>Usage &amp; Budget Receipt</h2>
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+          <h2 style="margin:0;">Usage &amp; Budget Receipt</h2>
+          <div style="display:flex; gap:8px;">
+            <a class="btn secondary small" href="/api/usage/export.json" download="lore-ledger-usage-trace.json">Download Trace (.json)</a>
+            <a class="btn secondary small" href="/api/usage/export.csv" download="lore-ledger-usage-trace.csv">Download Trace (.csv)</a>
+          </div>
+        </div>
         <p class="muted">Every Muse Ember call is logged locally with an atomic hard stop at <strong>$${options.hardStopUsd.toFixed(2)}</strong>. Doubles as submission token-trace evidence.</p>
         <div id="usage-summary"></div>
+      </div>
+    </section>
+
+    <!-- TAB 5: SETTINGS (NON-TECHNICAL API KEY & MODE SETUP) -->
+    <section id="tab-settings" class="hidden">
+      <div class="document-sheet">
+        <h2>Settings &amp; Muse Ember Connection</h2>
+        <p class="muted">Configure your Meta Model API key locally (saved in <code>.lore-ledger/config.json</code>, never uploaded anywhere) and switch between <strong>Mock Fixtures</strong> (zero spend) and <strong>Live Muse Ember</strong>.</p>
+
+        <div id="settings-current" class="estimate-bar" style="margin-bottom:16px;">Loading settings...</div>
+
+        <label for="set-mode">Runtime Mode</label>
+        <select id="set-mode" style="width:100%; padding:10px 12px; border:1px solid var(--border); border-radius:6px; margin-bottom:14px; font-size:0.95rem;">
+          <option value="mock">Mock Fixtures (Zero Spend — Demo &amp; Testing)</option>
+          <option value="ember">Live Muse Ember (muse-ember-1.0 via Meta Model API)</option>
+        </select>
+
+        <label for="set-apikey">Meta Model API Key (leave blank to keep existing key)</label>
+        <input id="set-apikey" type="password" placeholder="Paste MODEL_API_KEY here..." style="width:100%; padding:10px 12px; border:1px solid var(--border); border-radius:6px; margin-bottom:14px; font-size:0.95rem;" />
+
+        <div class="actions">
+          <button class="btn" id="btn-save-settings">Save Settings</button>
+          <button class="btn secondary" id="btn-clear-key">Clear Saved Key</button>
+        </div>
+        <div id="settings-status" class="hidden"></div>
       </div>
     </section>
   </main>
@@ -394,11 +427,12 @@ export function renderAppHtml(options: {
         document.querySelectorAll('nav button').forEach((b) => b.classList.remove('active'));
         btn.classList.add('active');
         const target = btn.dataset.tab;
-        ['check', 'import', 'wiki', 'usage'].forEach((t) => {
+        ['check', 'import', 'wiki', 'usage', 'settings'].forEach((t) => {
           $('tab-' + t).classList.toggle('hidden', t !== target);
         });
         if (target === 'wiki') loadWikiEntities();
         if (target === 'usage') loadUsage();
+        if (target === 'settings') loadSettings();
       });
     });
 
@@ -765,10 +799,65 @@ export function renderAppHtml(options: {
     }
 
     async function refreshBudgetPill() {
-      const res = await fetch('/api/usage');
-      const u = await res.json();
+      const [uRes, sRes] = await Promise.all([fetch('/api/usage'), fetch('/api/summary')]);
+      const u = await uRes.json();
+      const s = await sRes.json();
       $('budget-pill').textContent = 'Real Spend: $' + u.realSpendUsd.toFixed(4) + ' / $' + u.hardStopUsd.toFixed(2);
+      const line = $('series-summary-line');
+      if (line) {
+        line.innerHTML = '<strong>Series Canon:</strong> ' + s.entitiesCount + ' wiki entities · ' + s.chaptersIndexed + ' chapters indexed · ' + s.openContradictions + ' open contradiction(s) · ' + s.exceptionsCount + ' saved exception(s).';
+      }
     }
+
+    async function loadSettings() {
+      const res = await fetch('/api/settings');
+      const cfg = await res.json();
+      $('set-mode').value = cfg.mode;
+      $('settings-current').innerHTML =
+        '<strong>Active Mode:</strong> ' + (cfg.mode === 'ember' ? 'Live Muse Ember (muse-ember-1.0)' : 'Mock Fixtures ($0.00)') +
+        ' · <strong>API Key:</strong> ' + (cfg.hasApiKey ? esc(cfg.maskedApiKey) + ' (' + esc(cfg.apiKeySource) + ')' : 'Not configured') +
+        ' · <strong>Hard Stop:</strong> $' + cfg.hardStopUsd.toFixed(2);
+      const pill = $('mode-pill');
+      if (pill) {
+        pill.textContent = cfg.mode === 'ember' ? 'Muse Ember (Live API)' : 'Mock Fixtures (Zero Spend)';
+        pill.classList.toggle('live', cfg.mode === 'ember');
+      }
+    }
+
+    $('btn-save-settings').addEventListener('click', async () => {
+      const payload = { mode: $('set-mode').value };
+      const key = $('set-apikey').value.trim();
+      if (key) payload.apiKey = key;
+      const res = await fetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      const box = $('settings-status');
+      box.classList.remove('hidden');
+      if (!res.ok) {
+        box.className = 'estimate-bar';
+        box.textContent = data.error || 'Could not save settings.';
+        return;
+      }
+      $('set-apikey').value = '';
+      box.className = 'ok-bar';
+      box.textContent = 'Settings saved locally!';
+      await loadSettings();
+    });
+
+    $('btn-clear-key').addEventListener('click', async () => {
+      const res = await fetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'mock', apiKey: '' }),
+      });
+      if (res.ok) {
+        $('set-apikey').value = '';
+        await loadSettings();
+      }
+    });
 
     // Load latest report on startup if one exists
     fetch('/api/reports').then((r) => r.json()).then((reports) => {
