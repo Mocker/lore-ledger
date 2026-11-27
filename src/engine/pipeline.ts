@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { UsageBudgetLedger, DEFAULT_HARD_STOP_USD } from "../budget/ledger.js";
+import { LocalConfigStore, type SafeLocalConfigView } from "../config/local.js";
 import type { EmberClient, ExtractionResult } from "../ember/client.js";
 import { FakeEmberClient } from "../ember/fake-client.js";
 import { MetaEmberClient } from "../ember/meta-client.js";
@@ -75,7 +76,8 @@ export class LoreLedgerService {
   readonly wikiStore: WikiStore;
   readonly index: SqliteCompanionIndex;
   readonly budget: UsageBudgetLedger;
-  readonly ember: EmberClient;
+  readonly configStore: LocalConfigStore;
+  ember: EmberClient;
   readonly reportsDir: string;
 
   constructor(options: LoreLedgerOptions) {
@@ -87,23 +89,59 @@ export class LoreLedgerService {
     this.reportsDir = path.join(metaDir, "reports");
     fs.mkdirSync(this.reportsDir, { recursive: true });
 
+    this.configStore = new LocalConfigStore(metaDir);
+    const savedCfg = this.configStore.load();
+    const resolvedKey = this.configStore.resolveApiKey().key;
+    const effectiveMode = options.mode ?? savedCfg.mode;
+
     this.wikiStore = new WikiStore(wikiPath);
     this.index = new SqliteCompanionIndex(path.join(metaDir, "index.db"));
     this.budget = new UsageBudgetLedger(
       path.join(metaDir, "usage-ledger.jsonl"),
-      options.hardStopUsd ?? DEFAULT_HARD_STOP_USD,
+      options.hardStopUsd ?? savedCfg.hardStopUsd ?? DEFAULT_HARD_STOP_USD,
     );
 
     if (options.emberClient) {
       this.ember = options.emberClient;
-    } else if (options.mode === "ember") {
-      this.ember = new MetaEmberClient(this.budget);
+    } else if (effectiveMode === "ember") {
+      this.ember = new MetaEmberClient(this.budget, { apiKey: resolvedKey });
     } else {
       this.ember = new FakeEmberClient(this.budget);
     }
 
     // Ensure SQLite companion index starts in sync with the Markdown wiki on disk
     this.rebuildIndex();
+  }
+
+  getSettings(): SafeLocalConfigView {
+    return this.configStore.getSafeView(this.ember.mode, this.budget.hardStopUsd);
+  }
+
+  updateSettings(patch: {
+    mode?: "mock" | "ember";
+    apiKey?: string;
+    concurrency?: number;
+  }): SafeLocalConfigView {
+    const saved = this.configStore.save({
+      mode: patch.mode,
+      apiKey: patch.apiKey,
+      concurrency: patch.concurrency,
+    });
+
+    const targetMode = patch.mode ?? this.ember.mode;
+    if (targetMode === "ember") {
+      const resolvedKey = this.configStore.resolveApiKey().key;
+      if (!resolvedKey) {
+        // Revert mode back to mock if no key is configured
+        this.configStore.save({ mode: "mock" });
+        throw new Error("Please enter a Meta Model API key before switching to Live Muse Ember mode.");
+      }
+      this.ember = new MetaEmberClient(this.budget, { apiKey: resolvedKey });
+    } else {
+      this.ember = new FakeEmberClient(this.budget);
+    }
+
+    return this.configStore.getSafeView(this.ember.mode, saved.hardStopUsd);
   }
 
   rebuildIndex(): WikiVerificationReport {
@@ -577,6 +615,74 @@ export class LoreLedgerService {
       totalOutputTokens,
       totalCachedInputTokens,
     };
+  }
+
+  getSeriesSummary(): {
+    entitiesCount: number;
+    chaptersIndexed: number;
+    exceptionsCount: number;
+    reportsCount: number;
+    openContradictions: number;
+    confirmedContradictions: number;
+    intentionalExceptions: number;
+    dismissedFindings: number;
+  } {
+    const state = this.wikiStore.loadState();
+    const reports = this.listReports();
+    let openContradictions = 0;
+    let confirmedContradictions = 0;
+    let intentionalExceptions = 0;
+    let dismissedFindings = 0;
+
+    // Deduplicate by chapterNumber using most recent report per chapter
+    const latestByChapter = new Map<number, ContinuityReport>();
+    for (const r of reports) {
+      if (!latestByChapter.has(r.chapterNumber)) {
+        latestByChapter.set(r.chapterNumber, r);
+      }
+    }
+
+    for (const r of latestByChapter.values()) {
+      for (const c of r.contradictions) {
+        if (c.action === "pending") openContradictions += 1;
+        else if (c.action === "confirmed") confirmedContradictions += 1;
+        else if (c.action === "intentional") intentionalExceptions += 1;
+        else if (c.action === "dismissed") dismissedFindings += 1;
+      }
+    }
+
+    return {
+      entitiesCount: state.entities.size,
+      chaptersIndexed: state.chapters.size,
+      exceptionsCount: state.exceptions.length,
+      reportsCount: reports.length,
+      openContradictions,
+      confirmedContradictions,
+      intentionalExceptions,
+      dismissedFindings,
+    };
+  }
+
+  exportUsageCsv(): string {
+    const entries = this.budget.readEntries();
+    const header =
+      "timestamp,mode,model,operation,chapter,input_tokens,cached_input_tokens,output_tokens,cost_usd,prompt_summary";
+    const rows = entries.map((e) => {
+      const summary = `"${e.promptSummary.replace(/"/g, '""')}"`;
+      return [
+        e.timestamp,
+        e.mode,
+        e.model,
+        e.operation,
+        e.chapter ?? "",
+        e.inputTokens,
+        e.cachedInputTokens,
+        e.outputTokens,
+        e.costUsd.toFixed(8),
+        summary,
+      ].join(",");
+    });
+    return [header, ...rows].join("\n") + "\n";
   }
 
   close(): void {

@@ -286,6 +286,50 @@ export function createWebApp(service: LoreLedgerService): Hono {
     return c.json(service.getUsageSummary());
   });
 
+  app.get("/api/usage/export.json", (c) => {
+    const payload = JSON.stringify(service.getUsageSummary(), null, 2);
+    return new Response(payload, {
+      status: 200,
+      headers: {
+        "Content-Type": "application/json",
+        "Content-Disposition": 'attachment; filename="lore-ledger-usage-trace.json"',
+      },
+    });
+  });
+
+  app.get("/api/usage/export.csv", (c) => {
+    const csv = service.exportUsageCsv();
+    return new Response(csv, {
+      status: 200,
+      headers: {
+        "Content-Type": "text/csv; charset=utf-8",
+        "Content-Disposition": 'attachment; filename="lore-ledger-usage-trace.csv"',
+      },
+    });
+  });
+
+  app.get("/api/summary", (c) => {
+    return c.json(service.getSeriesSummary());
+  });
+
+  app.get("/api/settings", (c) => {
+    return c.json(service.getSettings());
+  });
+
+  app.post("/api/settings", async (c) => {
+    const body = (await c.req.json()) as {
+      mode?: "mock" | "ember";
+      apiKey?: string;
+      concurrency?: number;
+    };
+    try {
+      const updated = service.updateSettings(body);
+      return c.json(updated);
+    } catch (err) {
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 400);
+    }
+  });
+
   return app;
 }
 

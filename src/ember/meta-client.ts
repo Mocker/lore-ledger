@@ -3,7 +3,7 @@ import {
   estimateTokens,
   type UsageBudgetLedger,
 } from "../budget/ledger.js";
-import type { ChapterInput, ExtractedFact } from "../types.js";
+import type { ChapterInput, EntityType, ExtractedFact, FactMutability } from "../types.js";
 import {
   ADJUDICATION_SYSTEM_PROMPT,
   EMBER_BASE_URL,
@@ -30,23 +30,147 @@ interface OpenAIChatResponse {
   };
 }
 
+export interface MetaEmberClientOptions {
+  apiKey?: string;
+  baseUrl?: string;
+  maxRetries?: number;
+  baseBackoffMs?: number;
+  timeoutMs?: number;
+  useJsonObjectResponseFormat?: boolean;
+}
+
+const VALID_ENTITY_TYPES = new Set<EntityType>([
+  "character",
+  "place",
+  "item",
+  "faction",
+  "rule",
+  "event",
+]);
+
+const RETRYABLE_STATUSES = new Set([429, 500, 502, 503, 504]);
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Defensively parses JSON from small-model responses, handling markdown code fences
+ * and leading/trailing explanatory prose around the JSON object.
+ */
+export function parseEmberJson<T>(rawContent: string): T {
+  const trimmed = rawContent.trim();
+  const unfenced = trimmed
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+
+  try {
+    return JSON.parse(unfenced) as T;
+  } catch {
+    const firstBrace = unfenced.indexOf("{");
+    const lastBrace = unfenced.lastIndexOf("}");
+    if (firstBrace >= 0 && lastBrace > firstBrace) {
+      return JSON.parse(unfenced.slice(firstBrace, lastBrace + 1)) as T;
+    }
+    throw new Error(`Muse Ember returned non-JSON content: ${trimmed.slice(0, 160)}`);
+  }
+}
+
+function normalizeEntityType(raw: unknown): EntityType {
+  const s = String(raw ?? "").trim().toLowerCase() as EntityType;
+  return VALID_ENTITY_TYPES.has(s) ? s : "character";
+}
+
+function normalizeMutability(raw: unknown): FactMutability {
+  return String(raw ?? "").trim().toLowerCase() === "immutable" ? "immutable" : "stateful";
+}
+
 export class MetaEmberClient implements EmberClient {
   readonly mode = "ember" as const;
   readonly model = EMBER_MODEL_ID;
   private readonly apiKey: string;
   private readonly baseUrl: string;
   private readonly budget: UsageBudgetLedger;
+  private readonly maxRetries: number;
+  private readonly baseBackoffMs: number;
+  private readonly timeoutMs: number;
+  private useJsonObjectResponseFormat: boolean;
 
-  constructor(budget: UsageBudgetLedger, apiKey?: string, baseUrl = EMBER_BASE_URL) {
-    const key = apiKey ?? process.env.MODEL_API_KEY;
+  constructor(
+    budget: UsageBudgetLedger,
+    apiKeyOrOptions?: string | MetaEmberClientOptions,
+    baseUrl = EMBER_BASE_URL,
+  ) {
+    const opts: MetaEmberClientOptions =
+      typeof apiKeyOrOptions === "string"
+        ? { apiKey: apiKeyOrOptions, baseUrl }
+        : apiKeyOrOptions ?? {};
+
+    const key = opts.apiKey ?? process.env.MODEL_API_KEY;
     if (!key) {
       throw new Error(
-        "MODEL_API_KEY is required for MetaEmberClient. Use --mock for local fixture development.",
+        "MODEL_API_KEY is required for MetaEmberClient. Use --mock for local fixture development or set your key in Settings.",
       );
     }
     this.apiKey = key;
-    this.baseUrl = baseUrl.replace(/\/$/, "");
+    this.baseUrl = (opts.baseUrl ?? baseUrl).replace(/\/$/, "");
     this.budget = budget;
+    this.maxRetries = opts.maxRetries ?? 3;
+    this.baseBackoffMs = opts.baseBackoffMs ?? 600;
+    this.timeoutMs = opts.timeoutMs ?? 45_000;
+    this.useJsonObjectResponseFormat = opts.useJsonObjectResponseFormat ?? true;
+  }
+
+  private async fetchWithRetry(bodyObj: Record<string, unknown>): Promise<Response> {
+    let lastError: Error | null = null;
+
+    for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
+      try {
+        const response = await fetch(`${this.baseUrl}/chat/completions`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${this.apiKey}`,
+          },
+          body: JSON.stringify(bodyObj),
+          signal: AbortSignal.timeout(this.timeoutMs),
+        });
+
+        // If the API rejects response_format with 400 on first call, gracefully retry without it
+        if (response.status === 400 && bodyObj.response_format) {
+          const errText = await response.text();
+          if (/response_format/i.test(errText)) {
+            this.useJsonObjectResponseFormat = false;
+            const withoutFormat = { ...bodyObj };
+            delete withoutFormat.response_format;
+            bodyObj = withoutFormat;
+            continue;
+          }
+          throw new Error(`Meta Ember API error (400): ${errText.slice(0, 400)}`);
+        }
+
+        if (RETRYABLE_STATUSES.has(response.status) && attempt < this.maxRetries) {
+          const retryAfter = Number.parseFloat(response.headers.get("retry-after") ?? "");
+          const delayMs = Number.isFinite(retryAfter) && retryAfter > 0
+            ? Math.min(retryAfter * 1000, 10_000)
+            : this.baseBackoffMs * Math.pow(2, attempt);
+          await sleep(delayMs);
+          continue;
+        }
+
+        return response;
+      } catch (err) {
+        lastError = err instanceof Error ? err : new Error(String(err));
+        if (attempt < this.maxRetries) {
+          await sleep(this.baseBackoffMs * Math.pow(2, attempt));
+          continue;
+        }
+        throw lastError;
+      }
+    }
+
+    throw lastError ?? new Error("Meta Ember request failed after retries.");
   }
 
   private async callChatJson<T>(
@@ -69,23 +193,20 @@ export class MetaEmberClient implements EmberClient {
     const reservation = this.budget.reserve(worstCaseCost, "ember");
 
     try {
-      const response = await fetch(`${this.baseUrl}/chat/completions`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${this.apiKey}`,
-        },
-        body: JSON.stringify({
-          model: this.model,
-          temperature: 0,
-          max_tokens: maxOutputTokens,
-          response_format: { type: "json_object" },
-          messages: [
-            { role: "system", content: systemPrompt },
-            { role: "user", content: userPrompt },
-          ],
-        }),
-      });
+      const requestBody: Record<string, unknown> = {
+        model: this.model,
+        temperature: 0,
+        max_tokens: maxOutputTokens,
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: userPrompt },
+        ],
+      };
+      if (this.useJsonObjectResponseFormat) {
+        requestBody.response_format = { type: "json_object" };
+      }
+
+      const response = await this.fetchWithRetry(requestBody);
 
       if (!response.ok) {
         const errBody = await response.text();
@@ -115,12 +236,7 @@ export class MetaEmberClient implements EmberClient {
         reservation,
       );
 
-      const cleaned = content
-        .trim()
-        .replace(/^```json\s*/i, "")
-        .replace(/```$/i, "")
-        .trim();
-      const data = JSON.parse(cleaned) as T;
+      const data = parseEmberJson<T>(content);
 
       return { data, inputTokens, outputTokens, cachedInputTokens, costUsd };
     } catch (err) {
@@ -131,7 +247,7 @@ export class MetaEmberClient implements EmberClient {
 
   async extractChapterFacts(chapter: ChapterInput): Promise<ExtractionResult> {
     const userPrompt = `Chapter Number: ${chapter.chapterNumber}\nChapter Title: ${chapter.title}\n\n---\n${chapter.content}\n---`;
-    const result = await this.callChatJson<{ facts?: ExtractedFact[] }>(
+    const result = await this.callChatJson<{ facts?: Array<Partial<ExtractedFact>> }>(
       "extract_chapter",
       EXTRACTION_SYSTEM_PROMPT,
       userPrompt,
@@ -139,13 +255,28 @@ export class MetaEmberClient implements EmberClient {
       chapter.chapterNumber,
     );
 
-    const facts = (result.data.facts ?? []).map((f) => ({
-      ...f,
-      chapter: chapter.chapterNumber,
-      aliases: Array.isArray(f.aliases) ? f.aliases : [],
-      relatedEntities: Array.isArray(f.relatedEntities) ? f.relatedEntities : [],
-      confidence: typeof f.confidence === "number" ? f.confidence : 0.85,
-    }));
+    const rawFacts = Array.isArray(result.data.facts) ? result.data.facts : [];
+    const facts: ExtractedFact[] = rawFacts
+      .filter((f) => Boolean(f.entity && f.attribute && f.value))
+      .map((f) => ({
+        entity: String(f.entity).trim(),
+        entityType: normalizeEntityType(f.entityType),
+        aliases: Array.isArray(f.aliases) ? f.aliases.map(String).filter(Boolean) : [],
+        attribute: String(f.attribute).trim(),
+        value: String(f.value).trim(),
+        mutability: normalizeMutability(f.mutability),
+        chapter: chapter.chapterNumber,
+        quote: String(f.quote ?? "").trim(),
+        confidence:
+          typeof f.confidence === "number" && f.confidence >= 0 && f.confidence <= 1
+            ? f.confidence
+            : 0.85,
+        ambiguous: Boolean(f.ambiguous),
+        ambiguityReason: f.ambiguityReason ? String(f.ambiguityReason) : undefined,
+        relatedEntities: Array.isArray(f.relatedEntities)
+          ? f.relatedEntities.map(String).filter(Boolean)
+          : [],
+      }));
 
     return {
       facts,
@@ -164,10 +295,24 @@ export class MetaEmberClient implements EmberClient {
       explanation?: string;
     }>("adjudicate_collision", ADJUDICATION_SYSTEM_PROMPT, userPrompt, 300, request.newChapter);
 
+    const verdict =
+      result.data.verdict === "contradiction" ||
+      result.data.verdict === "progression" ||
+      result.data.verdict === "ambiguous"
+        ? result.data.verdict
+        : "ambiguous";
+
     return {
-      verdict: result.data.verdict ?? "ambiguous",
-      confidence: typeof result.data.confidence === "number" ? result.data.confidence : 0.75,
-      explanation: result.data.explanation ?? "Adjudicated by Muse Ember.",
+      verdict,
+      confidence:
+        typeof result.data.confidence === "number" &&
+        result.data.confidence >= 0 &&
+        result.data.confidence <= 1
+          ? result.data.confidence
+          : 0.75,
+      explanation: result.data.explanation
+        ? String(result.data.explanation)
+        : "Adjudicated by Muse Ember.",
       inputTokens: result.inputTokens,
       outputTokens: result.outputTokens,
       cachedInputTokens: result.cachedInputTokens,

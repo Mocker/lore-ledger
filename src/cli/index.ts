@@ -2,6 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline/promises";
+import { formatCalibrationScorecard, runCalibration } from "../engine/calibrate.js";
 import { LoreLedgerService } from "../engine/pipeline.js";
 import { loadBibleSourcesFromPath } from "../ingest/bible.js";
 import { loadChaptersFromPath, parseSingleChapter } from "../ingest/chapters.js";
@@ -40,6 +41,7 @@ function printHelp(): void {
   console.log(`LoreLedger — Fiction Continuity Checker & Linked Story Bible Wiki
 
 Usage:
+  lore-ledger calibrate                  [--live] [--cap 0.25] [--fixtures <dir>]
   lore-ledger import-bible <file-or-dir> [--yes] [--live] [--project <dir>] [--wiki <dir>]
   lore-ledger backfill <folder-or-file>  [--yes] [--live] [--project <dir>] [--wiki <dir>]
   lore-ledger check <chapter-file>       [--live] [--force] [--project <dir>] [--wiki <dir>]
@@ -53,6 +55,7 @@ Flags:
   --live     Use real Muse Ember API (requires MODEL_API_KEY; default is --mock fixtures)
   --yes      Auto-approve the cost estimate screen for non-interactive runs
   --force    Re-check even if the chapter SHA-256 hash is already cached
+  --cap      Budget cap in USD for calibrate (default: 0.25)
   --no-open  Do not automatically open the browser when starting the local web app
 `);
 }
@@ -68,6 +71,22 @@ async function main(): Promise<void> {
   const projectRoot = typeof flags.project === "string" ? flags.project : process.cwd();
   const wikiDir = typeof flags.wiki === "string" ? flags.wiki : undefined;
   const mode: "mock" | "ember" = flags.live ? "ember" : "mock";
+
+  if (command === "calibrate") {
+    const fixturesDir =
+      typeof flags.fixtures === "string"
+        ? path.resolve(flags.fixtures)
+        : path.resolve(process.cwd(), "fixtures/sample-series");
+    const cap =
+      typeof flags.cap === "string" ? Number.parseFloat(flags.cap) : 0.25;
+    const scorecard = await runCalibration({
+      mode,
+      fixturesDir,
+      budgetCapUsd: Number.isFinite(cap) && cap > 0 ? cap : 0.25,
+    });
+    console.log(formatCalibrationScorecard(scorecard));
+    return;
+  }
 
   const service = new LoreLedgerService({ projectRoot, wikiDir, mode });
 
