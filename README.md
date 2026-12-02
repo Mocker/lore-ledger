@@ -74,3 +74,9 @@ npm run serve
 | [docs/DESIGN.md](docs/DESIGN.md) | Product design, user journey, scope, competitor differentiation |
 | [docs/HACKATHON.md](docs/HACKATHON.md) | Event rules, judging criteria, submission checklist |
 | [docs/COMPETITOR_RESEARCH.md](docs/COMPETITOR_RESEARCH.md) | Competitor + serial-fiction audience research |
+
+---
+
+## License
+
+Copyright (c) 2026 Ryan Guthrie. Licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE) (`PolyForm-Noncommercial-1.0.0`). Personal and non-commercial use is permitted; commercial use requires a separate license from the author.

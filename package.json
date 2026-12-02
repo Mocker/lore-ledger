@@ -1,6 +1,7 @@
 {
   "name": "lore-ledger",
   "version": "0.1.0",
+  "license": "PolyForm-Noncommercial-1.0.0",
   "description": "Fiction continuity checker and Obsidian-style story bible wiki powered by Muse Ember",
   "type": "module",
   "bin": {
