@@ -128,6 +128,29 @@ function checkDeterministicRegression(
   return { kind: "needs_adjudication" };
 }
 
+export type CheckerTraceOutcome =
+  | "ambiguous_routed"
+  | "new_fact_added"
+  | "restated_noop"
+  | "exception_applied"
+  | "backfill_superseded"
+  | "immutable_conflict"
+  | "impossible_regression"
+  | "monotonic_progression"
+  | "adjudicated_progression"
+  | "adjudicated_contradiction"
+  | "adjudicated_ambiguous";
+
+export interface CheckerTraceEvent {
+  entity: string;
+  attribute: string;
+  chapter: number;
+  value: string;
+  previousValue?: string;
+  outcome: CheckerTraceOutcome;
+  reason?: string;
+}
+
 export interface ContinuityCheckOutput {
   contradictions: ContinuityFinding[];
   ambiguous: AmbiguousFact[];
@@ -159,7 +182,7 @@ export async function checkFactsAgainstCanon(
   extractedFacts: ExtractedFact[],
   state: WikiState,
   emberClient: EmberClient,
-  options: { checkContinuity: boolean },
+  options: { checkContinuity: boolean; onTrace?: (event: CheckerTraceEvent) => void },
 ): Promise<ContinuityCheckOutput> {
   const contradictions: ContinuityFinding[] = [];
   const ambiguous: AmbiguousFact[] = [];
@@ -173,10 +196,16 @@ export async function checkFactsAgainstCanon(
     cachedInputTokens: 0,
     costUsd: 0,
   };
+  const emitTrace = (event: CheckerTraceEvent): void => {
+    options.onTrace?.(event);
+  };
 
   for (const extracted of extractedFacts) {
     // Keep ambiguous/rumor statements separate from hard contradictions
     if (extracted.ambiguous || extracted.confidence < 0.6) {
+      const reason =
+        extracted.ambiguityReason ??
+        "Low-confidence or speculative statement — kept separate from hard contradictions.";
       ambiguous.push({
         entity: extracted.entity,
         entityType: extracted.entityType,
@@ -184,9 +213,15 @@ export async function checkFactsAgainstCanon(
         value: extracted.value,
         chapter: chapter.chapterNumber,
         quote: extracted.quote,
-        reason:
-          extracted.ambiguityReason ??
-          "Low-confidence or speculative statement — kept separate from hard contradictions.",
+        reason,
+      });
+      emitTrace({
+        entity: extracted.entity,
+        attribute: extracted.attribute,
+        chapter: chapter.chapterNumber,
+        value: extracted.value,
+        outcome: "ambiguous_routed",
+        reason,
       });
       continue;
     }
@@ -248,11 +283,26 @@ export async function checkFactsAgainstCanon(
     if (!existingActive) {
       page.facts.push(candidateFact);
       newFacts.push(candidateFact);
+      emitTrace({
+        entity: page.entity,
+        attribute: extracted.attribute,
+        chapter: chapter.chapterNumber,
+        value: extracted.value,
+        outcome: "new_fact_added",
+      });
       continue;
     }
 
     // Exact same value restated -> no conflict
     if (normalizeValue(existingActive.value) === normalizeValue(extracted.value)) {
+      emitTrace({
+        entity: page.entity,
+        attribute: extracted.attribute,
+        chapter: chapter.chapterNumber,
+        value: extracted.value,
+        previousValue: existingActive.value,
+        outcome: "restated_noop",
+      });
       continue;
     }
 
@@ -271,6 +321,15 @@ export async function checkFactsAgainstCanon(
       });
       candidateFact.status = "exception";
       page.facts.push(candidateFact);
+      emitTrace({
+        entity: page.entity,
+        attribute: extracted.attribute,
+        chapter: chapter.chapterNumber,
+        value: extracted.value,
+        previousValue: existingActive.value,
+        outcome: "exception_applied",
+        reason: exception.reason,
+      });
       continue;
     }
 
@@ -289,11 +348,20 @@ export async function checkFactsAgainstCanon(
         newValue: candidateFact.value,
         newChapter: chapter.chapterNumber,
       });
+      emitTrace({
+        entity: page.entity,
+        attribute: extracted.attribute,
+        chapter: chapter.chapterNumber,
+        value: candidateFact.value,
+        previousValue: existingActive.value,
+        outcome: "backfill_superseded",
+      });
       continue;
     }
 
     // Rule 1: Deterministic immutable trait conflict (zero LLM cost)
     if (existingActive.mutability === "immutable" || extracted.mutability === "immutable") {
+      const reason = `Immutable attribute "${extracted.attribute}" for ${page.entity} changed from "${existingActive.value}" (Ch. ${existingActive.chapter}) to "${extracted.value}" (Ch. ${chapter.chapterNumber}).`;
       contradictions.push({
         id: makeFindingId(page.entity, extracted.attribute, chapter.chapterNumber),
         entity: page.entity,
@@ -302,7 +370,7 @@ export async function checkFactsAgainstCanon(
         severity: "high",
         confidence: Math.min(existingActive.confidence, extracted.confidence),
         collisionType: "immutable_conflict",
-        reason: `Immutable attribute "${extracted.attribute}" for ${page.entity} changed from "${existingActive.value}" (Ch. ${existingActive.chapter}) to "${extracted.value}" (Ch. ${chapter.chapterNumber}).`,
+        reason,
         existingFact: {
           chapter: existingActive.chapter,
           value: existingActive.value,
@@ -317,6 +385,15 @@ export async function checkFactsAgainstCanon(
       });
       candidateFact.status = "disputed";
       page.facts.push(candidateFact);
+      emitTrace({
+        entity: page.entity,
+        attribute: extracted.attribute,
+        chapter: chapter.chapterNumber,
+        value: extracted.value,
+        previousValue: existingActive.value,
+        outcome: "immutable_conflict",
+        reason,
+      });
       continue;
     }
 
@@ -328,6 +405,7 @@ export async function checkFactsAgainstCanon(
     );
 
     if (det.kind === "impossible_regression") {
+      const reason = det.reason ?? "Impossible stateful regression detected.";
       contradictions.push({
         id: makeFindingId(page.entity, extracted.attribute, chapter.chapterNumber),
         entity: page.entity,
@@ -336,7 +414,7 @@ export async function checkFactsAgainstCanon(
         severity: "high",
         confidence: Math.min(existingActive.confidence, extracted.confidence),
         collisionType: "impossible_regression",
-        reason: det.reason ?? "Impossible stateful regression detected.",
+        reason,
         existingFact: {
           chapter: existingActive.chapter,
           value: existingActive.value,
@@ -351,6 +429,15 @@ export async function checkFactsAgainstCanon(
       });
       candidateFact.status = "disputed";
       page.facts.push(candidateFact);
+      emitTrace({
+        entity: page.entity,
+        attribute: extracted.attribute,
+        chapter: chapter.chapterNumber,
+        value: extracted.value,
+        previousValue: existingActive.value,
+        outcome: "impossible_regression",
+        reason,
+      });
       continue;
     }
 
@@ -367,6 +454,14 @@ export async function checkFactsAgainstCanon(
         previousChapter: existingActive.chapter,
         newValue: candidateFact.value,
         newChapter: chapter.chapterNumber,
+      });
+      emitTrace({
+        entity: page.entity,
+        attribute: extracted.attribute,
+        chapter: chapter.chapterNumber,
+        value: candidateFact.value,
+        previousValue: existingActive.value,
+        outcome: "monotonic_progression",
       });
       continue;
     }
@@ -404,6 +499,15 @@ export async function checkFactsAgainstCanon(
         newValue: candidateFact.value,
         newChapter: chapter.chapterNumber,
       });
+      emitTrace({
+        entity: page.entity,
+        attribute: extracted.attribute,
+        chapter: chapter.chapterNumber,
+        value: candidateFact.value,
+        previousValue: existingActive.value,
+        outcome: "adjudicated_progression",
+        reason: verdict.explanation,
+      });
     } else if (verdict.verdict === "contradiction") {
       contradictions.push({
         id: makeFindingId(page.entity, extracted.attribute, chapter.chapterNumber),
@@ -428,6 +532,15 @@ export async function checkFactsAgainstCanon(
       });
       candidateFact.status = "disputed";
       page.facts.push(candidateFact);
+      emitTrace({
+        entity: page.entity,
+        attribute: extracted.attribute,
+        chapter: chapter.chapterNumber,
+        value: extracted.value,
+        previousValue: existingActive.value,
+        outcome: "adjudicated_contradiction",
+        reason: verdict.explanation,
+      });
     } else {
       ambiguous.push({
         entity: page.entity,
@@ -436,6 +549,15 @@ export async function checkFactsAgainstCanon(
         value: extracted.value,
         chapter: chapter.chapterNumber,
         quote: extracted.quote,
+        reason: verdict.explanation,
+      });
+      emitTrace({
+        entity: page.entity,
+        attribute: extracted.attribute,
+        chapter: chapter.chapterNumber,
+        value: extracted.value,
+        previousValue: existingActive.value,
+        outcome: "adjudicated_ambiguous",
         reason: verdict.explanation,
       });
     }

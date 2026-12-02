@@ -30,10 +30,10 @@ describe("MetaEmberClient resilience, JSON recovery, and atomic hard stop", () =
   it("retries HTTP 429 with backoff, reconciles cached_tokens, and falls back if response_format is rejected", async () => {
     const tmp = makeTempDir("lore-meta-test-");
     const ledger = new UsageBudgetLedger(path.join(tmp, "usage.jsonl"), 9.0);
-    const originalFetch = globalThis.fetch;
     let callCount = 0;
+    const sleepDelays: number[] = [];
 
-    globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+    const mockFetch: typeof fetch = (async (_url: unknown, init?: RequestInit) => {
       callCount += 1;
       const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
 
@@ -74,6 +74,10 @@ describe("MetaEmberClient resilience, JSON recovery, and atomic hard stop", () =
         apiKey: "test-key-123456",
         maxRetries: 3,
         baseBackoffMs: 5,
+        fetchFn: mockFetch,
+        sleepFn: async (ms) => {
+          sleepDelays.push(ms);
+        },
       });
       const ch = parseSingleChapter(
         "# Chapter 1\nKaelen lifted his hood, storm-gray eyes gleaming.",
@@ -82,13 +86,46 @@ describe("MetaEmberClient resilience, JSON recovery, and atomic hard stop", () =
       const res = await client.extractChapterFacts(ch);
 
       assert.equal(callCount, 3);
+      assert.deepEqual(sleepDelays, [10]);
       assert.equal(res.facts.length, 1);
       assert.equal(res.facts[0].entity, "Kaelen Vance");
       assert.equal(res.cachedInputTokens, 600);
       assert.equal(ledger.getReservedUsd(), 0);
       assert.ok(ledger.getCumulativeSpendUsd() > 0);
     } finally {
-      globalThis.fetch = originalFetch;
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("releases budget reservation and applies exponential backoff when retries are exhausted", async () => {
+    const tmp = makeTempDir("lore-retry-exhaust-");
+    const ledger = new UsageBudgetLedger(path.join(tmp, "usage.jsonl"), 9.0);
+    const sleepDelays: number[] = [];
+    let attempts = 0;
+
+    const failingFetch: typeof fetch = (async () => {
+      attempts += 1;
+      throw new Error("ECONNRESET");
+    }) as typeof fetch;
+
+    try {
+      const client = new MetaEmberClient(ledger, {
+        apiKey: "test-key-123456",
+        maxRetries: 2,
+        baseBackoffMs: 25,
+        fetchFn: failingFetch,
+        sleepFn: async (ms) => {
+          sleepDelays.push(ms);
+        },
+      });
+      const ch = parseSingleChapter("# Chapter 1\nStorm clouds gathered.", 1);
+      await assert.rejects(() => client.extractChapterFacts(ch), /ECONNRESET/);
+
+      assert.equal(attempts, 3);
+      assert.deepEqual(sleepDelays, [25, 50]);
+      assert.equal(ledger.getReservedUsd(), 0, "Failed request must release its reservation");
+      assert.equal(ledger.getCumulativeSpendUsd(), 0, "Failed request must not record spend");
+    } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
@@ -97,21 +134,22 @@ describe("MetaEmberClient resilience, JSON recovery, and atomic hard stop", () =
     const tmp = makeTempDir("lore-cap-test-");
     // Tiny $0.0005 hard stop so even one worst-case 2048-output-token call ($0.001024+) is blocked
     const ledger = new UsageBudgetLedger(path.join(tmp, "usage.jsonl"), 0.0005);
-    const originalFetch = globalThis.fetch;
     let networkTouched = false;
 
-    globalThis.fetch = (async () => {
+    const spyFetch: typeof fetch = (async () => {
       networkTouched = true;
       return new Response("{}", { status: 200 });
     }) as typeof fetch;
 
     try {
-      const client = new MetaEmberClient(ledger, { apiKey: "test-key-123456" });
+      const client = new MetaEmberClient(ledger, {
+        apiKey: "test-key-123456",
+        fetchFn: spyFetch,
+      });
       const ch = parseSingleChapter("# Chapter 1\nSome prose.", 1);
       await assert.rejects(() => client.extractChapterFacts(ch), BudgetExceededError);
       assert.equal(networkTouched, false, "Hard stop must trigger BEFORE touching the network");
     } finally {
-      globalThis.fetch = originalFetch;
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
