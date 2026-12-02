@@ -56,7 +56,7 @@ npm run serve
 
 ## Architecture & Guardrails
 
-- **Ember-only runtime:** [`MetaEmberClient`](src/ember/meta-client.ts) targets `https://api.meta.ai/v1` with `muse-ember-1.0` exclusively. No other AI models or fallback providers exist anywhere in the codebase.
+- **Ember-only runtime & reasoning control:** [`MetaEmberClient`](src/ember/meta-client.ts) targets `https://api.meta.ai/v1` with `muse-ember-1.0` exclusively, setting `reasoning_effort: "minimal"` for high-volume chapter extraction and `"low"` for continuity adjudication (keeping real 4-chapter calibration under **\$0.003**, projecting **~\$0.03 per 50-chapter novel**). No other AI models or fallback providers exist anywhere in the codebase.
 - **Concurrency-safe \$9.00 hard stop:** [`UsageBudgetLedger`](src/budget/ledger.ts) synchronously reserves worst-case cost *before* dispatching parallel requests and reconciles actual `usage` tokens afterward.
 - **Deterministic verification gates (zero LLM cost):**
   - [`verifyExtractedFacts`](src/verify/quotes.ts) verifies every extracted quote exists verbatim in the source chapter before entering canon.

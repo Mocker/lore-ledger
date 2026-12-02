@@ -17,8 +17,10 @@ import {
 
 interface OpenAIChatResponse {
   choices?: Array<{
+    finish_reason?: string;
     message?: {
-      content?: string;
+      content?: string | null;
+      reasoning_content?: string | null;
     };
   }>;
   usage?: {
@@ -30,6 +32,8 @@ interface OpenAIChatResponse {
   };
 }
 
+export type ReasoningEffort = "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+
 export interface MetaEmberClientOptions {
   apiKey?: string;
   baseUrl?: string;
@@ -37,6 +41,8 @@ export interface MetaEmberClientOptions {
   baseBackoffMs?: number;
   timeoutMs?: number;
   useJsonObjectResponseFormat?: boolean;
+  extractionReasoningEffort?: ReasoningEffort;
+  adjudicationReasoningEffort?: ReasoningEffort;
   fetchFn?: typeof fetch;
   sleepFn?: (ms: number) => Promise<void>;
 }
@@ -98,6 +104,8 @@ export class MetaEmberClient implements EmberClient {
   private readonly baseBackoffMs: number;
   private readonly timeoutMs: number;
   private useJsonObjectResponseFormat: boolean;
+  private readonly extractionReasoningEffort: ReasoningEffort;
+  private readonly adjudicationReasoningEffort: ReasoningEffort;
   private readonly fetchFn: typeof fetch;
   private readonly sleepFn: (ms: number) => Promise<void>;
 
@@ -124,6 +132,8 @@ export class MetaEmberClient implements EmberClient {
     this.baseBackoffMs = opts.baseBackoffMs ?? 600;
     this.timeoutMs = opts.timeoutMs ?? 45_000;
     this.useJsonObjectResponseFormat = opts.useJsonObjectResponseFormat ?? true;
+    this.extractionReasoningEffort = opts.extractionReasoningEffort ?? "minimal";
+    this.adjudicationReasoningEffort = opts.adjudicationReasoningEffort ?? "low";
     this.fetchFn = opts.fetchFn ?? fetch;
     this.sleepFn = opts.sleepFn ?? sleep;
   }
@@ -184,6 +194,7 @@ export class MetaEmberClient implements EmberClient {
     systemPrompt: string,
     userPrompt: string,
     maxOutputTokens: number,
+    reasoningEffort: ReasoningEffort,
     chapter?: number,
   ): Promise<{
     data: T;
@@ -203,6 +214,9 @@ export class MetaEmberClient implements EmberClient {
         model: this.model,
         temperature: 0,
         max_tokens: maxOutputTokens,
+        // Muse Ember defaults to reasoning_effort="max" when omitted; set explicitly so
+        // internal thinking tokens don't exhaust max_tokens or inflate bulk extraction cost.
+        reasoning_effort: reasoningEffort,
         messages: [
           { role: "system", content: systemPrompt },
           { role: "user", content: userPrompt },
@@ -220,7 +234,8 @@ export class MetaEmberClient implements EmberClient {
       }
 
       const payload = (await response.json()) as OpenAIChatResponse;
-      const content = payload.choices?.[0]?.message?.content ?? "{}";
+      const choice = payload.choices?.[0];
+      const content = choice?.message?.content ?? "";
       const inputTokens = payload.usage?.prompt_tokens ?? estInput;
       const outputTokens = payload.usage?.completion_tokens ?? estimateTokens(content);
       const cachedInputTokens = payload.usage?.prompt_tokens_details?.cached_tokens ?? 0;
@@ -233,7 +248,7 @@ export class MetaEmberClient implements EmberClient {
           model: this.model,
           operation,
           chapter,
-          promptSummary: `${operation}${chapter ? ` ch.${chapter}` : ""} (${inputTokens} in / ${outputTokens} out)`,
+          promptSummary: `${operation}${chapter ? ` ch.${chapter}` : ""} (${inputTokens} in / ${outputTokens} out, effort=${reasoningEffort})`,
           inputTokens,
           outputTokens,
           cachedInputTokens,
@@ -241,6 +256,12 @@ export class MetaEmberClient implements EmberClient {
         },
         reservation,
       );
+
+      if (!content.trim()) {
+        throw new Error(
+          `Muse Ember returned empty content for ${operation} (finish_reason=${choice?.finish_reason ?? "unknown"}, output_tokens=${outputTokens}).`,
+        );
+      }
 
       const data = parseEmberJson<T>(content);
 
@@ -257,7 +278,8 @@ export class MetaEmberClient implements EmberClient {
       "extract_chapter",
       EXTRACTION_SYSTEM_PROMPT,
       userPrompt,
-      2048,
+      4096,
+      this.extractionReasoningEffort,
       chapter.chapterNumber,
     );
 
@@ -299,7 +321,14 @@ export class MetaEmberClient implements EmberClient {
       verdict?: "contradiction" | "progression" | "ambiguous";
       confidence?: number;
       explanation?: string;
-    }>("adjudicate_collision", ADJUDICATION_SYSTEM_PROMPT, userPrompt, 300, request.newChapter);
+    }>(
+      "adjudicate_collision",
+      ADJUDICATION_SYSTEM_PROMPT,
+      userPrompt,
+      1024,
+      this.adjudicationReasoningEffort,
+      request.newChapter,
+    );
 
     const verdict =
       result.data.verdict === "contradiction" ||

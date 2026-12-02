@@ -1,6 +1,8 @@
 node_modules/
 dist/
 .lore-ledger/
+lore-wiki/
+demo-output/
 .env
 *.db
 *.db-wal

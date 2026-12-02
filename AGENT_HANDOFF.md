@@ -29,7 +29,6 @@ You are picking up **LoreLedger**, a solo hackathon project with a hard deadline
 - Test manuscripts: use only fiction the owner wrote (his Rust Shelf / Spark material) or synthetic chapters written for this project during the window. The fiction is DATA; all code is new.
 - The repo must be **public** at submission time (it may be private during development — owner flips it).
 - Submission needs: 3-minute demo video, public repo, project description, prompt/token trace (usage screenshot Nov 23–Dec 2 filtered to Muse Ember). Keep the usage ledger exportable from day one — it doubles as trace evidence.
-- Do NOT build ClaimTrace (in `docs/CLAIMTRACE_PERSONAL.md`) — that is a separate personal project, stored here only for context.
 
 ## Timeline
 

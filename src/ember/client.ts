@@ -53,6 +53,8 @@ Rules:
 4. Classify mutability:
    - "immutable": traits that do not normally change (eye_color, birthplace, parentage, species, world_rule, founding_date).
    - "stateful": values that can progress over time (level, rank, class, location, status, condition, owner, allegiance).
+   - For any character actively speaking, moving, or interacting in the present scene, extract attribute "status" with value "alive" (or "dead" if killed/deceased in the chapter).
+   - For named weapons or key items used or damaged, extract attribute "condition" (e.g. "intact", "destroyed", "shattered").
 5. If a fact is stated vaguely, speculatively, or via rumor, set ambiguous: true and provide ambiguityReason.
 6. Return ONLY valid JSON matching: { "facts": [ { "entity", "entityType", "aliases", "attribute", "value", "mutability", "chapter", "quote", "confidence", "ambiguous", "ambiguityReason", "relatedEntities" } ] }.`;
 

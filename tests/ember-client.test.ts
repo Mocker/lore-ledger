@@ -36,6 +36,7 @@ describe("MetaEmberClient resilience, JSON recovery, and atomic hard stop", () =
     const mockFetch: typeof fetch = (async (_url: unknown, init?: RequestInit) => {
       callCount += 1;
       const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      assert.equal(body.reasoning_effort, "minimal");
 
       // Attempt 1: simulate 400 rejecting response_format
       if (callCount === 1 && body.response_format) {
