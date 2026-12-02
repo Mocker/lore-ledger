@@ -37,6 +37,8 @@ export interface MetaEmberClientOptions {
   baseBackoffMs?: number;
   timeoutMs?: number;
   useJsonObjectResponseFormat?: boolean;
+  fetchFn?: typeof fetch;
+  sleepFn?: (ms: number) => Promise<void>;
 }
 
 const VALID_ENTITY_TYPES = new Set<EntityType>([
@@ -96,6 +98,8 @@ export class MetaEmberClient implements EmberClient {
   private readonly baseBackoffMs: number;
   private readonly timeoutMs: number;
   private useJsonObjectResponseFormat: boolean;
+  private readonly fetchFn: typeof fetch;
+  private readonly sleepFn: (ms: number) => Promise<void>;
 
   constructor(
     budget: UsageBudgetLedger,
@@ -120,6 +124,8 @@ export class MetaEmberClient implements EmberClient {
     this.baseBackoffMs = opts.baseBackoffMs ?? 600;
     this.timeoutMs = opts.timeoutMs ?? 45_000;
     this.useJsonObjectResponseFormat = opts.useJsonObjectResponseFormat ?? true;
+    this.fetchFn = opts.fetchFn ?? fetch;
+    this.sleepFn = opts.sleepFn ?? sleep;
   }
 
   private async fetchWithRetry(bodyObj: Record<string, unknown>): Promise<Response> {
@@ -127,7 +133,7 @@ export class MetaEmberClient implements EmberClient {
 
     for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
       try {
-        const response = await fetch(`${this.baseUrl}/chat/completions`, {
+        const response = await this.fetchFn(`${this.baseUrl}/chat/completions`, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -155,7 +161,7 @@ export class MetaEmberClient implements EmberClient {
           const delayMs = Number.isFinite(retryAfter) && retryAfter > 0
             ? Math.min(retryAfter * 1000, 10_000)
             : this.baseBackoffMs * Math.pow(2, attempt);
-          await sleep(delayMs);
+          await this.sleepFn(delayMs);
           continue;
         }
 
@@ -163,7 +169,7 @@ export class MetaEmberClient implements EmberClient {
       } catch (err) {
         lastError = err instanceof Error ? err : new Error(String(err));
         if (attempt < this.maxRetries) {
-          await sleep(this.baseBackoffMs * Math.pow(2, attempt));
+          await this.sleepFn(this.baseBackoffMs * Math.pow(2, attempt));
           continue;
         }
         throw lastError;
